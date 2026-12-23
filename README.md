@@ -12,11 +12,14 @@
 - **最新仪表固件**：[`assets/Asuka-OS3-OS3918-SAFE-SLOT.bin`](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)（源码见 [`firmware/OS3.9.18/`](firmware/OS3.9.18/)）
 - **Android / 安卓版**：位于 [`android/`](android/) 目录，Release 标签为 `android-v0.1.x`（`.apk`）
 
-### 最新更新（Asuka OS 3.9.18 + iOS 1.2.2）
-- **实时专辑封面与低带宽省 Wi-Fi 传输**：iOS 端通过 iAP2 NowPlaying（参数 ID `20`）与 File Transfer Session 2 获取每首歌的专辑封面，裁剪为 `51×51` 圆角 RGB565 后经 UDP `16871`（`OS39_PKT_COVER`）发送至仪表；同一首歌仅发送一次封面（分两批共 5.2 KB），屏蔽每秒进度重发并采用 10 秒静音保活（仪表端 15 秒 TTL + 本地 1 Hz 推算进度），不占用 CarPlay 视频流带宽。
-- **原生 MiSans 中文字体导航与音乐双卡片**：导航路名、歌名与歌手名改用仪表原生 `MiSans_Demibold` FreeType 渲染并支持省略号截断，左侧快捷菜单红光范围与亮度更柔和。
-- **投屏主页恢复与内置菜单防闪屏**：修复投屏切换回主页时星环/壁纸偶发空白；内置菜单改为按页自适应刷新并在进入菜单页时释放 `ring.jpg` 缓存，消除闪屏。
-- **自定义主题隔离**：导入自定义主题壁纸时隐藏原厂 P 档徽标并隔离星环 HUD 元素，避免界面串入。
+### 最新更新（Asuka OS 3.9.18 + iOS 1.2.2，相对 OS 3.1 V1）
+- **新增导航与音乐双卡片（含实时专辑封面）**：通过 UDP `16871`（`N3MD` v1）将 iPhone 实时导航指令与音乐信息推送至仪表星环主页；支持通过 iAP2 NowPlaying（参数 ID `20`）与 File Transfer Session 2 传输每首歌的 `51×51` 圆角 RGB565 专辑封面（`OS39_PKT_COVER`），采用**静态 BSS 缓冲零 CMA 占用**。
+- **低带宽省 Wi-Fi 传输策略**：同一首歌仅发送一次封面（分两批共 5.2 KB），屏蔽每秒播放进度重发，仅在切歌、播放/暂停状态变化、时长变化或拖拽进度（≥4 秒）时立即发送；采用 10 秒静音保活（仪表端 15 秒 TTL + 本地 1 Hz 推算进度），不挤占 CarPlay 视频流带宽。
+- **原生中文字体与左侧菜单观感优化**：导航路名、歌名与歌手名改用仪表原生 `MiSans_Demibold` FreeType 渲染并支持 `LV_LABEL_LONG_DOT` 省略号截断；柔和化左侧快捷菜单红色光晕范围与亮度。
+- **修复投屏切回主页空白**：修复 CarPlay 启动或退出切回主页时星环与壁纸偶发空白的问题，退场时延后解码 `ring.jpg` 并在切换完成后主动刷新。
+- **消除内置菜单闪屏并优化分页面资源调度**：缓存菜单行布局、进入内置菜单等页面（`page >= 4`）时主动释放 `ring.jpg` 缓存（261 KB CMA），并按页面调整刷新频率以降低 CPU/内存抖动。
+- **自定义主题隔离优化**：导入自定义主题壁纸时隐藏原厂 P 档徽标并彻底隔离星环 HUD 元素，避免星环组件串入自定义壁纸。
+- **GE2D 阶段一安全探测与日志增强**：保留阶段一硬件探测与诊断遥测（常规模式 MMIO 保持冻结以确保全页面稳定），完善性能日志以便后续评估阶段二 CmdQ 硬件加速。
 
 **MuoM1ng** · [抖音主页](https://www.douyin.com/user/MS4wLjABAAAA6FPt66V9QtKKYDpyu9GQuFowq9ngsZvLzkcKiFVJwFHjlJFLAc7USgD0J9qf-D7Y?from_tab_name=main)
 
@@ -70,7 +73,6 @@ open Ninebot_4.3.xcodeproj
 | **使用方式** | 手机 App 首页「自定义主题壁纸」→ 导入 `.nbtheme` → 连接仪表 Wi-Fi 推送；在仪表「设置 → 主题壁纸 → 壁纸模式」中选择 `CUSTOM THEME` |
 | **开机动画** | 主题包现已支持自定义开机动画。|
 | **目录结构** | `nbtheme-replicas/<主题>/`：`.nbtheme` 主题包与界面截图 |
-
 
 
 
