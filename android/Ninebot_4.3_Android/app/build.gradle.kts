@@ -13,8 +13,8 @@ android {
         applicationId = "com.muom1ng.n3"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.1.7-n3"
+        versionCode = 11
+        versionName = "0.1.8-n3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

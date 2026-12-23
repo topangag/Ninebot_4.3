@@ -92,12 +92,16 @@ internal class InstrumentOutput(
     preview: VideoPreview?,
     displayArea: OutputDisplayArea,
     voltage: ((Long) -> ByteArray?)?,
+    metadataPackets: ((Long) -> List<ByteArray>)? = null,
+    metadataClearPacket: (() -> ByteArray?)? = null,
     onStatus: (String) -> Unit,
     onLog: (String) -> Unit,
     onFinished: (String?) -> Unit,
 ) {
     private val session = MirrorSession(context, route, null, false, profile, preview?.source(profile, displayArea), object : MirrorSession.Listener {
         override fun voltagePacket(now: Long): ByteArray? = voltage?.invoke(now)
+        override fun metadataPackets(now: Long): List<ByteArray> = metadataPackets?.invoke(now) ?: emptyList()
+        override fun metadataClearPacket(): ByteArray? = metadataClearPacket?.invoke()
         override fun log(message: String) {
             if (!message.startsWith("FPS：") && !message.startsWith("手机耗时") &&
                 !message.startsWith("新来源帧") && !message.startsWith("封包/发送") &&

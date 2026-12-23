@@ -16,6 +16,8 @@ public final class MirrorSession {
         void log(String message);
         void stats(String message);
         default byte[] voltagePacket(long now) { return null; }
+        default List<byte[]> metadataPackets(long now) { return Collections.emptyList(); }
+        default byte[] metadataClearPacket() { return null; }
         void finished();
         default void finished(String reason) { finished(); }
     }
@@ -335,6 +337,7 @@ public final class MirrorSession {
         NinebotJpegHeartbeat heartbeat = new NinebotJpegHeartbeat();
         DatagramSocket volts = null;
         long nextVoltage = 0;
+        long nextMetadata = 0;
         String finishedReason = null;
         try {
             if (!self && !openJpegSockets()) return;
@@ -409,6 +412,27 @@ public final class MirrorSession {
                             }
                         }
                     }
+                    if (!stopped && state == NinebotJpegHeartbeat.State.READY && now >= nextMetadata) {
+                        nextMetadata = now + 200;
+                        List<byte[]> metaPackets = listener.metadataPackets(now);
+                        if (metaPackets != null && !metaPackets.isEmpty()) {
+                            try {
+                                if (volts == null) {
+                                    volts = new DatagramSocket(null);
+                                    if (route.network() != null) route.network().bindSocket(volts);
+                                    volts.bind(new InetSocketAddress(route.local(), 0));
+                                }
+                                for (byte[] pkt : metaPackets) {
+                                    if (pkt != null && pkt.length > 0) {
+                                        volts.send(new DatagramPacket(pkt, pkt.length, route.remote(), 16871));
+                                    }
+                                }
+                            } catch (IOException | RuntimeException ignored) {
+                                if (volts != null) volts.close();
+                                volts = null;
+                            }
+                        }
+                    }
                     if (state == NinebotJpegHeartbeat.State.WAITING) {
                         if (now >= nextStats) {
                             listener.stats("等待九号 4.3 寸仪表回应，请检查仪表是否已进入投屏模式");
@@ -477,7 +501,17 @@ public final class MirrorSession {
             }
         }
         finally {
-            if (volts != null) volts.close();
+            if (volts != null) {
+                if (heartbeat.state(SystemClock.elapsedRealtime()) == NinebotJpegHeartbeat.State.READY) {
+                    try {
+                        byte[] clearMeta = listener.metadataClearPacket();
+                        if (clearMeta != null && clearMeta.length > 0) {
+                            volts.send(new DatagramPacket(clearMeta, clearMeta.length, route.remote(), 16871));
+                        }
+                    } catch (IOException | RuntimeException ignored) {}
+                }
+                volts.close();
+            }
             Asuka.INSTANCE.close(this);
             if (control != null) {
                 if (heartbeat.state(SystemClock.elapsedRealtime()) == NinebotJpegHeartbeat.State.READY) {

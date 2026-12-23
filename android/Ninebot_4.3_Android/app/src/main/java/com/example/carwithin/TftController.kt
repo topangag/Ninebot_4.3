@@ -177,7 +177,7 @@ internal class TftController(private val service:ProjectionService) {
         private set
 
     // Enter and leave on Main, sharing the same gate as firmware imports and OTA.
-    suspend fun themeTransfer(address: String, action: (OtaWifi) -> Pair<Int,Int>): Pair<Int,Int> =
+    suspend fun <T> themeTransfer(address: String, action: (OtaWifi) -> T): T =
         withContext(Dispatchers.Main.immediate) {
             check(!stopped && !busy) { "仪表正在传输，请稍后重试" }
             check(!service.state.value.carLifeRunning && !service.state.value.outputRunning) { "请先停止投屏并返回仪表主页" }

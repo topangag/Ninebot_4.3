@@ -203,6 +203,7 @@ class MainActivity : ComponentActivity() {
         var dialog by remember { mutableStateOf("") }
         var target by remember { mutableStateOf(0) }
         var choosingHost by remember { mutableStateOf(false) }
+        var showMetaDialog by remember { mutableStateOf(false) }
         var tick by remember { mutableStateOf(0) }
         LaunchedEffect(Unit) { while(true) { delay(500);tick++ } }
         LaunchedEffect(ota.flashing, ota.themeBusy) {
@@ -291,6 +292,9 @@ class MainActivity : ComponentActivity() {
                                     if(active) dialog="请停止投屏后调整帧率" else target=3
                                 }
                                 Rule()
+                                val metaEnabled = remember(resumed, tick) { Os39MediaListenerService.isNotificationAccessEnabled(this@MainActivity) }
+                                Setting(Icons.Outlined.Info,Purple,"导航与音乐卡片",if(metaEnabled) "已授权" else "去授权") { showMetaDialog = true }
+                                Rule()
                                 Setting(Icons.Outlined.Build,Green,"仪表投屏诊断") { page="仪表投屏诊断" }
                                 Rule()
                                 Setting(Icons.AutoMirrored.Outlined.List,Blue,"仪表性能日志") { dialog=Asuka.summary() }
@@ -358,6 +362,31 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }},confirmButton={TextButton({choosingHost=false}) { Text("关闭") }})
+        if(showMetaDialog) {
+            val granted = Os39MediaListenerService.isNotificationAccessEnabled(this@MainActivity)
+            AlertDialog(
+                onDismissRequest = { showMetaDialog = false },
+                title = { Text("导航与音乐双卡片（OS 3.9+）") },
+                text = {
+                    Text(
+                        "开启通知使用权后，投屏时会自动通过 UDP 16871 向 Asuka OS 3.9.18+ 仪表推送实时音乐信息、51×51 专辑封面（单曲仅发一次、低带宽省 Wi-Fi）及导航转向提示。\n\n" +
+                        "当前状态：${if (granted) "已授权" else "未授权"}\n" +
+                        "本次统计：导航 ${Os39MetadataBridge.navRxCount} · 音乐 ${Os39MetadataBridge.musicRxCount} · 封面 ${Os39MetadataBridge.coverRxCount}\n" +
+                        "隐私说明：不记录也不上传任何歌名、歌手或路名。"
+                    )
+                },
+                dismissButton = {
+                    TextButton({ showMetaDialog = false }) { Text("关闭") }
+                },
+                confirmButton = {
+                    TextButton({
+                        showMetaDialog = false
+                        runCatching { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                            .onFailure { android.widget.Toast.makeText(this@MainActivity, "请到系统设置中手动开启通知使用权", android.widget.Toast.LENGTH_SHORT).show() }
+                    }) { Text(if (granted) "管理权限" else "前往开启通知使用权") }
+                },
+            )
+        }
         if(dialog.isNotEmpty()) AlertDialog(onDismissRequest={dialog=""},text={Text(dialog,Modifier.verticalScroll(rememberScrollState()))},
             confirmButton={TextButton({dialog=""}) { Text("关闭") }})
     }

@@ -300,6 +300,9 @@ class ProjectionService : Service() {
             StreamProfile(480,272,settings.fps,1500000,0,StreamProfile.Scale.FIT,StreamProfile.Codec.JPEG,80)
         } else model.profile
         var failed: String? = null
+        if (!testPattern && model == InstrumentModel.NINEBOT_JPEG) {
+            Os39MetadataBridge.resetSession()
+        }
         session = InstrumentOutput(
             this, target, profile, if (testPattern) null else preview, displayArea(model),
             voltage = if (!testPattern && needsVehicleNavigation && model == InstrumentModel.NINEBOT_JPEG) {
@@ -311,6 +314,12 @@ class ProjectionService : Service() {
                     }
                     vehicleBle.packVoltage.take(now)
                 }
+            } else null,
+            metadataPackets = if (!testPattern && model == InstrumentModel.NINEBOT_JPEG) {
+                { now -> Os39MetadataBridge.drainPackets(now) }
+            } else null,
+            metadataClearPacket = if (!testPattern && model == InstrumentModel.NINEBOT_JPEG) {
+                { Os39MetadataBridge.clearAllPacket() }
             } else null,
             onStatus = { status ->
                 main.post {

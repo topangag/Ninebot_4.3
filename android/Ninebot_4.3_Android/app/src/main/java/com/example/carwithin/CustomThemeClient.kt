@@ -60,6 +60,8 @@ object CustomThemeEngine {
     const val TCMD_COMMIT_PKG: Byte = 0x04
     const val TCMD_RESET_DEF: Byte = 0x05
     const val TCMD_LIVE_LAYOUT: Byte = 0x06
+    const val TCMD_LOG_PAGE: Byte = 0x07
+    const val TCMD_DESTINATION: Byte = 0x08
     const val TCMD_ACK: Byte = 0x80.toByte()
     const val TCMD_ERR: Byte = 0x81.toByte()
 
@@ -484,11 +486,13 @@ object CustomThemeEngine {
         rfsBytes: ByteArray,
         timeoutMs: Int = 10_000,
         wifi: OtaWifi? = null,
+        slot: Int? = null,
         onProgress: (sent: Int, total: Int) -> Unit = { _, _ -> },
     ): Pair<Int, Int> {
         require(rfsBytes.size in (ROMFS_OFFSET + 32)..MAX_PKG_BYTES) {
             "active.rfs 体积超出限制 (${rfsBytes.size} B / 最大 2.0 MiB)"
         }
+        if (slot != null) require(slot in 0..2) { "无效壁纸槽" }
         validateRfs(rfsBytes)
         val fullCrc = crc32(rfsBytes).toInt()
         val themeId = ByteBuffer.wrap(rfsBytes, 8, 4).order(ByteOrder.LITTLE_ENDIAN).int
@@ -499,13 +503,17 @@ object CustomThemeEngine {
             wifi?.checkRoute()
             s.soTimeout = timeoutMs
             check(sendAndExpectAck(s, TCMD_HELLO).second >= rfsBytes.size) { "仪表容量不足" }
+            if (slot != null) {
+                val reply = sendAndExpectAck(s, TCMD_DESTINATION, p0 = slot)
+                check(reply.first == slot) { "仪表未确认目标槽" }
+            }
             check(sendAndExpectAck(s, TCMD_BEGIN_PKG, p0 = rfsBytes.size, p1 = fullCrc) == (0 to rfsBytes.size)) { "仪表未确认主题大小" }
             var off = 0
             while (off < rfsBytes.size) {
                 val len = minOf(CHUNK_SIZE, rfsBytes.size - off)
                 val chunk = rfsBytes.copyOfRange(off, off + len)
                 wifi?.checkRoute()
-                val ack=sendAndExpectAck(s, TCMD_DATA_CHUNK, payload = chunk, p0 = off, p1 = crc32(chunk).toInt())
+                val ack = sendAndExpectAck(s, TCMD_DATA_CHUNK, payload = chunk, p0 = off, p1 = crc32(chunk).toInt())
                 check(ack.first == off + len && ack.second == rfsBytes.size) { "分片应答错位，已停止推送" }
                 off += len
                 onProgress(off, rfsBytes.size)
@@ -514,6 +522,72 @@ object CustomThemeEngine {
             return sendAndExpectAck(s, TCMD_COMMIT_PKG, p0 = rfsBytes.size, p1 = themeId).also {
                 check(it.second == themeId) { "仪表返回的主题编号不符" }
             }
+        }
+    }
+
+    /** Read OS3.2+ dashboard binary logs (files 0..1) over TCP 16870 and convert to verified CSV. */
+    internal fun readDashboardLog(
+        host: String,
+        port: Int = TCP_PORT,
+        timeoutMs: Int = 10_000,
+        wifi: OtaWifi? = null,
+    ): Pair<String, Int> {
+        Socket().use { s ->
+            wifi?.bind(s)
+            s.connect(InetSocketAddress(host, port), timeoutMs)
+            wifi?.checkRoute()
+            s.soTimeout = timeoutMs
+            val dis = DataInputStream(s.getInputStream())
+            val csv = StringBuilder("uptime_ms,speed_01kmh,soc_pct,power_w,page,wallpaper,cp_state,radar_left,radar_right,pwm_pct,tcs,write_errors\n")
+            var rows = 0
+            for (file in 0..1) {
+                var offset = 0
+                var length: Int? = null
+                while (true) {
+                    wifi?.checkRoute()
+                    val (count, total) = sendAndExpectAck(s, TCMD_LOG_PAGE, p0 = file, p1 = offset)
+                    check(total in 0..1_048_576 && total % 32 == 0 && total >= offset &&
+                        (length ?: total) == total && count == minOf(2048, total - offset)) {
+                        "日志长度变化，请重新读取"
+                    }
+                    length = total
+                    if (count == 0) break
+                    val data = ByteArray(count)
+                    dis.readFully(data)
+                    val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+                    var i = 0
+                    while (i < count) {
+                        val magic = bb.getInt(i)
+                        val expectedCrc = bb.getInt(i + 28).toLong() and 0xFFFFFFFFL
+                        check(magic == 0x32474F4C && crc32(data, i, 28) == expectedCrc) {
+                            "记录校验失败，已停止导出"
+                        }
+                        val uptimeMs = bb.getInt(i + 4).toLong() and 0xFFFFFFFFL
+                        val speed01 = bb.getInt(i + 8)
+                        val socPct = bb.getInt(i + 12)
+                        val powerW = bb.getInt(i + 16)
+                        val page = data[i + 20].toInt() and 0xFF
+                        val wallpaper = data[i + 21].toInt() and 0xFF
+                        val cpState = data[i + 22].toInt() and 0xFF
+                        val radar = data[i + 23].toInt() and 0xFF
+                        val radarLeft = radar and 15
+                        val radarRight = radar ushr 4
+                        val pwmPct = data[i + 24].toInt() and 0xFF
+                        val tcs = data[i + 25].toInt()
+                        val writeErrors = bb.getShort(i + 26).toInt() and 0xFFFF
+                        csv.append(uptimeMs).append(',').append(speed01).append(',').append(socPct).append(',')
+                            .append(powerW).append(',').append(page).append(',').append(wallpaper).append(',')
+                            .append(cpState).append(',').append(radarLeft).append(',').append(radarRight).append(',')
+                            .append(pwmPct).append(',').append(tcs).append(',').append(writeErrors).append('\n')
+                        rows++
+                        i += 32
+                    }
+                    offset += count
+                    if (offset >= length) break
+                }
+            }
+            check(rows > 0) { "没有可读取的记录" }
+            return csv.toString() to rows
         }
     }
 
@@ -546,7 +620,25 @@ internal fun CustomThemeScreen(service: ProjectionService) {
     DisposableEffect(service) {
         onDispose { service.ota.stopThemeTransfer() }
     }
+    var selectedSlot by remember { mutableIntStateOf(0) }
+    val slotLabels = listOf("仪表当前", "自定义 A", "自定义 B", "自定义 C")
+    var confirmPush by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var pendingLogCsv by remember { mutableStateOf<String?>(null) }
+    val csvExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val csv = pendingLogCsv
+        pendingLogCsv = null
+        if (uri == null || csv == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray(Charsets.UTF_8)) }
+                        ?: error("无法写入 CSV 文件")
+                }
+            }.onSuccess { status = "仪表日志 CSV 已保存" }
+                .onFailure { status = "保存 CSV 失败：${it.message}" }
+        }
+    }
     val nbPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || busy) return@rememberLauncherForActivityResult
         busy = true
@@ -662,42 +754,88 @@ internal fun CustomThemeScreen(service: ProjectionService) {
                         TextButton({ host = ip }, enabled = !busy) { Text(ip) }
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    slotLabels.forEachIndexed { idx, label ->
+                        FilterChip(
+                            selected = selectedSlot == idx,
+                            onClick = { if (!busy) selectedSlot = idx },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
                 Button(
-                    onClick = {
-                        val rfs = activeRfs ?: return@Button
-                        busy = true; progress = 0f; status = "正在热推送到 $host:16870 ..."
-                        scope.launch {
-                            runCatching {
-                                val target=host.trim()
-                                service.ota.themeTransfer(target) { wifi ->
-                                    CustomThemeEngine.pushRfs(target, CustomThemeEngine.TCP_PORT, rfs, wifi=wifi) { sent, tot ->
-                                        progress = sent.toFloat() / tot.coerceAtLeast(1)
-                                    }
-                                }
-                            }.onSuccess { (gen, _) ->
-                                status = "仪表已确认加载主题（第 $gen 次），请核对主页。"
-                            }.onFailure { status = "推送失败：${it.message}" }
-                            busy = false
-                        }
-                    },
+                    onClick = { if (activeRfs != null) confirmPush = true },
                     enabled = !busy && activeRfs != null,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("推送并应用主题") }
+                if (confirmPush) AlertDialog(
+                    onDismissRequest = { confirmPush = false },
+                    title = { Text("确认替换壁纸") },
+                    text = { Text("将覆盖${slotLabels[selectedSlot]}槽的壁纸和开机动画。指定 A/B/C 需要 OS3.2 且车辆静止。") },
+                    dismissButton = { TextButton({ confirmPush = false }) { Text("取消") } },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmPush = false
+                            val rfs = activeRfs ?: return@TextButton
+                            val slot = if (selectedSlot == 0) null else selectedSlot - 1
+                            busy = true; progress = 0f; status = "正在热推送到 $host:16870 ..."
+                            scope.launch {
+                                runCatching {
+                                    val target = host.trim()
+                                    service.ota.themeTransfer(target) { wifi ->
+                                        CustomThemeEngine.pushRfs(target, CustomThemeEngine.TCP_PORT, rfs, slot = slot, wifi = wifi) { sent, tot ->
+                                            progress = sent.toFloat() / tot.coerceAtLeast(1)
+                                        }
+                                    }
+                                }.onSuccess { (gen, _) ->
+                                    status = "仪表已确认加载主题（第 $gen 次），请核对主页。"
+                                }.onFailure { status = "推送失败：${it.message}" }
+                                busy = false
+                            }
+                        }) { Text("推送") }
+                    },
+                )
+
+                FilledTonalButton(
+                    onClick = {
+                        busy = true; progress = 0f
+                        status = "请停车，打开仪表的「按键与系统 → 仪表日志」并保持在该页。"
+                        scope.launch {
+                            runCatching {
+                                val target = host.trim()
+                                service.ota.themeTransfer(target) { wifi ->
+                                    CustomThemeEngine.readDashboardLog(target, CustomThemeEngine.TCP_PORT, wifi = wifi)
+                                }
+                            }.onSuccess { (csv, count) ->
+                                pendingLogCsv = csv
+                                status = "读取完成，共 $count 条，请选择保存位置。"
+                                csvExportLauncher.launch("Asuka-log.csv")
+                            }.onFailure {
+                                status = "请确认 OS3.2 仪表已停车并打开「按键与系统 → 仪表日志」。${it.message}"
+                            }
+                            busy = false
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("读取仪表日志并导出 CSV") }
 
                 OutlinedButton(onClick = { confirmReset = true }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()) { Text("恢复车机内置主题") }
+                    modifier = Modifier.fillMaxWidth()) { Text("重置仪表当前槽（与上方推送目标无关）") }
                 if (confirmReset) AlertDialog(
                     onDismissRequest = { confirmReset = false },
-                    title = { Text("恢复内置主题？") },
-                    text = { Text("这会移除仪表上保存的自定义主题，手机里的文件会保留。") },
+                    title = { Text("重置仪表当前槽？") },
+                    text = { Text("这会移除仪表当前槽保存的自定义主题（与上方推送目标无关），手机里的文件会保留。") },
                     dismissButton = { TextButton({ confirmReset = false }) { Text("取消") } },
                     confirmButton = { TextButton(onClick = {
                         confirmReset = false
                         busy = true; progress = 0f; status = "正在恢复车机默认主题..."
                         scope.launch {
                             runCatching {
-                                val target=host.trim()
-                                service.ota.themeTransfer(target) { wifi -> CustomThemeEngine.resetToDefault(target,wifi=wifi) }
+                                val target = host.trim()
+                                service.ota.themeTransfer(target) { wifi -> CustomThemeEngine.resetToDefault(target, wifi = wifi) }
                             }.onSuccess { status = "已恢复内置默认 Asuka 主题" }
                                 .onFailure { status = "恢复失败：${it.message}" }
                             busy = false

@@ -230,4 +230,99 @@ class CustomThemeUnitTest {
             else assertEquals(2 to id,response.getOrThrow())
         }
     }
+
+    @Test
+    fun pushRfsSendsDestinationSlotCommand() {
+        val engine = CustomThemeEngine
+        val rfs = engine.compileStaticWallpaperRfs(ByteArray(32) { 0x5A })
+        val id = ByteBuffer.wrap(rfs, 8, 4).order(ByteOrder.LITTLE_ENDIAN).int
+        var receivedSlot = -1
+        ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            val job = java.util.concurrent.FutureTask {
+                server.accept().use { client ->
+                    val input = DataInputStream(client.getInputStream())
+                    val out = client.getOutputStream()
+                    var done = false
+                    while (!done) {
+                        val header = ByteArray(16)
+                        input.readFully(header)
+                        val h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+                        val cmd = h.get(4)
+                        val len = h.getShort(6).toInt() and 0xFFFF
+                        val a = h.getInt(8)
+                        val b = h.getInt(12)
+                        val payload = ByteArray(len)
+                        if (len > 0) input.readFully(payload)
+                        val ack = when (cmd) {
+                            engine.TCMD_HELLO -> 1 to engine.MAX_PKG_BYTES
+                            engine.TCMD_DESTINATION -> { receivedSlot = a; a to 0 }
+                            engine.TCMD_BEGIN_PKG -> 0 to rfs.size
+                            engine.TCMD_DATA_CHUNK -> (a + len) to rfs.size
+                            engine.TCMD_COMMIT_PKG -> { done = true; 3 to id }
+                            else -> error("Unexpected cmd $cmd")
+                        }
+                        val reply = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+                            .putInt(engine.PKT_MAGIC).put(engine.TCMD_ACK).put(0).putShort(0)
+                            .putInt(ack.first).putInt(ack.second).array()
+                        out.write(reply)
+                    }
+                }
+            }
+            thread(isDaemon = true) { job.run() }
+            val result = engine.pushRfs("127.0.0.1", server.localPort, rfs, timeoutMs = 5000, slot = 2)
+            job.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals(2, receivedSlot)
+            assertEquals(3 to id, result)
+        }
+    }
+
+    @Test
+    fun readDashboardLogParsesVerifiedLog2RecordsToCsv() {
+        val engine = CustomThemeEngine
+        val rec = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x32474F4C) // "LOG2"
+            .putInt(123456)     // uptime_ms
+            .putInt(245)        // speed_01kmh
+            .putInt(88)         // soc_pct
+            .putInt(1420)       // power_w
+            .put(1)             // page
+            .put(2)             // wallpaper
+            .put(1)             // cp_state
+            .put(((3 shl 4) or 2).toByte()) // radar_left=2, radar_right=3
+            .put(65)            // pwm_pct
+            .put((-1).toByte()) // tcs
+            .putShort(4)        // write_errors
+            .array()
+        val crc = engine.crc32(rec, 0, 28).toInt()
+        ByteBuffer.wrap(rec).order(ByteOrder.LITTLE_ENDIAN).putInt(28, crc)
+
+        ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            val job = java.util.concurrent.FutureTask {
+                server.accept().use { client ->
+                    val input = DataInputStream(client.getInputStream())
+                    val out = client.getOutputStream()
+                    repeat(2) {
+                        val header = ByteArray(16)
+                        input.readFully(header)
+                        val h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+                        assertEquals(engine.TCMD_LOG_PAGE, h.get(4))
+                        val file = h.getInt(8)
+                        val count = if (file == 0) 32 else 0
+                        val reply = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+                            .putInt(engine.PKT_MAGIC).put(engine.TCMD_ACK).put(0).putShort(0)
+                            .putInt(count).putInt(count).array()
+                        out.write(reply)
+                        if (count > 0) out.write(rec)
+                    }
+                }
+            }
+            thread(isDaemon = true) { job.run() }
+            val (csv, rows) = engine.readDashboardLog("127.0.0.1", server.localPort, timeoutMs = 5000)
+            job.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals(1, rows)
+            val lines = csv.trim().lines()
+            assertEquals("uptime_ms,speed_01kmh,soc_pct,power_w,page,wallpaper,cp_state,radar_left,radar_right,pwm_pct,tcs,write_errors", lines[0])
+            assertEquals("123456,245,88,1420,1,2,1,2,3,65,-1,4", lines[1])
+        }
+    }
 }
