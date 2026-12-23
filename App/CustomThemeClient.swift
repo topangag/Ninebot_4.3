@@ -65,6 +65,7 @@ enum CustomThemeEngine {
         case commitPkg = 0x04
         case resetDef = 0x05
         case liveLayout = 0x06
+        case logPage = 7, destination = 8
         case ack = 0x80
         case err = 0x81
     }
@@ -754,7 +755,7 @@ enum CustomThemeEngine {
         return UInt32(data[s]) | (UInt32(data[s + 1]) << 8) | (UInt32(data[s + 2]) << 16) | (UInt32(data[s + 3]) << 24)
     }
 
-    static func pushRfs(host: String, port: UInt16 = tcpPort, rfsData: Data, progress: ((Int, Int) -> Void)? = nil) throws -> (UInt32, UInt32) {
+    static func pushRfs(host: String, port: UInt16 = tcpPort, rfsData: Data, slot: Int? = nil, progress: ((Int, Int) -> Void)? = nil) throws -> (UInt32, UInt32) {
         guard rfsData.count >= romfsOffset + 32 && rfsData.count <= maxPkgBytes else {
             throw ThemeError.invalidSize("active.rfs 超出 2.0 MiB 车机硬上限")
         }
@@ -767,6 +768,11 @@ enum CustomThemeEngine {
         defer { close(fd) }
         let hello = try sendAndExpectAck(fd, cmd: .hello)
         guard hello.1 >= UInt32(rfsData.count) else { throw ThemeError.invalidSize("主题超过仪表容量限制") }
+        if let slot {
+            guard (0...2).contains(slot) else { throw ThemeError.invalidSize("无效壁纸槽") }
+            let reply = try sendAndExpectAck(fd, cmd: .destination, p0: UInt32(slot))
+            guard reply.0 == UInt32(slot) else { throw ThemeError.network("仪表未确认目标槽") }
+        }
         let begin = try sendAndExpectAck(fd, cmd: .beginPkg, p0: UInt32(rfsData.count), p1: fullCrc)
         guard begin.0 == 0, begin.1 == UInt32(rfsData.count) else { throw ThemeError.network("仪表未确认主题大小") }
         var off = 0
@@ -781,6 +787,48 @@ enum CustomThemeEngine {
         let result = try sendAndExpectAck(fd, cmd: .commitPkg, p0: UInt32(rfsData.count), p1: themeId)
         guard result.1 == themeId else { throw ThemeError.network("仪表返回的主题编号不一致") }
         return result
+    }
+
+    static func readDashboardLog(host: String) throws -> (URL, Int) {
+        guard instrumentTransfer.wait(timeout: .now()) == .success else { throw ThemeError.network("仪表传输中") }
+        defer { instrumentTransfer.signal() }
+        let fd = try connectTCP(host: host, port: tcpPort)
+        defer { close(fd) }
+        var csv = "uptime_ms,speed_01kmh,soc_pct,power_w,page,wallpaper,cp_state,radar_left,radar_right,pwm_pct,tcs,write_errors\n"
+        var rows = 0
+        for file in 0...1 {
+            var offset = 0
+            var length: Int?
+            repeat {
+                let result = try sendAndExpectAck(fd, cmd: .logPage, p0: UInt32(file), p1: UInt32(offset))
+                let count = Int(result.0), total = Int(result.1)
+                guard total <= 1048576, total % 32 == 0, total >= offset,
+                      (length ?? total) == total, count == min(2048, total - offset) else {
+                    throw ThemeError.network("日志长度变化，请重新读取")
+                }
+                length = total
+                if count == 0 { break }
+                let data = try recvExact(fd, count)
+                for i in stride(from: 0, to: count, by: 32) {
+                    guard u32LE(data,i) == 0x32474f4c,
+                          crc32(data.subdata(in: i..<(i+28))) == u32LE(data,i+28) else {
+                        throw ThemeError.network("记录校验失败，已停止导出")
+                    }
+                    let radar = Int(data[i+23])
+                    let a = [Int(u32LE(data,i+4)), Int(Int32(bitPattern: u32LE(data,i+8))),
+                             Int(Int32(bitPattern: u32LE(data,i+12))), Int(Int32(bitPattern: u32LE(data,i+16)))]
+                    let b = [Int(data[i+20]), Int(data[i+21]), Int(data[i+22]), radar & 15, radar >> 4]
+                    let c = [Int(data[i+24]), Int(Int8(bitPattern: data[i+25])), Int(u16LE(data,i+26))]
+                    csv += (a+b+c).map { String($0) }.joined(separator: ",") + "\n"
+                    rows += 1
+                }
+                offset += count
+            } while offset < (length ?? 0)
+        }
+        guard rows > 0 else { throw ThemeError.network("没有可读取的记录") }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Asuka-\(UUID().uuidString).csv")
+        try Data(csv.utf8).write(to: url, options: [.atomic, .completeFileProtection])
+        return (url, rows)
     }
 
     static func resetToDefault(host: String, port: UInt16 = tcpPort) throws {

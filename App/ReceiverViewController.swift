@@ -224,6 +224,7 @@ final class ReceiverViewController: UIViewController {
             makeGroupRow(icon:"circle.dashed",iconBg:.systemRed,title:"星环刷新率",customDetail:ringRateLabel,action:#selector(chooseRingRate)),
             makeGroupRow(icon:"photo",iconBg:.systemTeal,title:"动态壁纸帧率",customDetail:homeRateLabel,action:#selector(chooseHomeRate)),
             makeGroupRow(icon:"speedometer",iconBg:.systemIndigo,title:"CarPlay 帧率",customDetail:projectionRateLabel,action:#selector(chooseProjectionRate)),
+            makeGroupRow(icon:"map",iconBg:.systemIndigo,title:"本机 CarPlay 测试",action:#selector(metadataMenu)),
             makeGroupRow(icon:"waveform.path.ecg",iconBg:.systemGreen,title:"仪表投屏诊断",action:#selector(showProjectionReport)),
             makeGroupRow(icon:"chart.bar",iconBg:.systemBlue,title:"仪表性能日志",action:#selector(showAsukaPerformance)),
             makeGroupRow(icon:"arrow.down.circle.fill",iconBg:.systemOrange,title:"仪表固件刷写",action:#selector(openTftOta))
@@ -316,10 +317,12 @@ final class ReceiverViewController: UIViewController {
             do {
                 try self.videoSurface.enqueue(accessUnit: data, codec: codec)
                 if self.videoCard.isHidden {
+                    if self.coordinator.activeNinebotTarget == nil { MetadataLog.shared.event("video_surface_enqueue") }
                     self.videoCard.isHidden = false
                     self.heroStatusLabel.text = "CarPlay 实时运行中"
                 }
             } catch {
+                if self.coordinator.activeNinebotTarget == nil { MetadataLog.shared.videoError() }
                 self.coordinator.log("本地画面显示异常：\(error.localizedDescription)")
             }
         }
@@ -381,7 +384,7 @@ final class ReceiverViewController: UIViewController {
     @objc private func toggleLocalCarPlayOnly() {
         let res = coordinator.toggleLocalCarPlayOnly(allowUIAlert: true)
         if !res.ok, let msg = res.errorMessage {
-            let a = UIAlertController(title: "未连接 Wi-Fi", message: msg, preferredStyle: .alert)
+            let a = UIAlertController(title: "本机 CarPlay 未启动", message: msg, preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "好", style: .default))
             present(a, animated: true)
         }
@@ -516,6 +519,14 @@ final class ReceiverViewController: UIViewController {
         navigationController?.pushViewController(ContributorsViewController(), animated: true)
     }
 
+    @objc private func metadataMenu() {
+        MetadataLog.shared.menu(self, coordinator: coordinator, configure: { [weak self] in
+            self?.openWiFiConfig()
+        }, start: { [weak self] in
+            self?.toggleLocalCarPlayOnly()
+        })
+    }
+
     @objc private func showProjectionReport() {
         let message = NinebotOutput.lastProjectionReport ?? "尚无仪表输出记录，请先启动九号 N3 投屏。"
         let vehicle = coordinator.ninebotVehicle
@@ -579,7 +590,7 @@ final class ReceiverViewController: UIViewController {
         heroArtworkView.image = nil
 
         let vehName = coordinator.ninebotVehicle.garage.selected?.name ?? "Ninebot N3"
-        heroVehicleLabel.text = vehName
+        heroVehicleLabel.text = coordinator.running && coordinator.activeNinebotTarget == nil ? "本机 CarPlay" : vehName
         let qText = cfg.clampedJPEGQuality >= 0.995 ? "100%" : "\(Int(cfg.clampedJPEGQuality * 100))%"
         if !coordinator.running && !coordinator.waitingForNetwork {
             heroStatusLabel.text = needsFirstPairing ? "首次连接 · 待配对" : "已就绪 · 全屏 CarPlay"

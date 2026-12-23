@@ -125,6 +125,7 @@ final class ProjectionSessionCoordinator {
             self.onStateChanged?()
         }
         receiver.onFailure = { [weak self] in
+            if self?.activeNinebotTarget == nil { MetadataLog.shared.event("receiver_failure") }
             self?.stop(manualCooldown: false)
         }
         receiver.onRemoteCarPlayControl = { [weak self] control, keyIdx in
@@ -412,15 +413,20 @@ final class ProjectionSessionCoordinator {
         guard let identity else {
             statusTitle = "缺少 CarPlay 身份证书"
             onStateChanged?()
+            MetadataLog.shared.event("missing_identity")
             return (false, "缺少 CarPlay 身份证书")
         }
         guard let wifi = loadActiveWiFiCredentials(allowUIAlert: allowUIAlert) else {
+            MetadataLog.shared.event("wifi_config_unavailable")
             return (false, nil)
         }
         guard let localIP = ReceiverConfiguration.wifiIPv4Address() else {
+            MetadataLog.shared.event("wifi_ipv4_missing")
             return (false, "请先让 iPhone 连上「\(wifi.ssid)」或任意局域网 Wi-Fi，再启动本机 CarPlay。")
         }
+        MetadataLog.shared.event("local_prerequisites_ready")
         launchSession(localIP: localIP, targetIP: nil, wifi: wifi, identity: identity)
+        if !running { MetadataLog.shared.event("local_config_failed"); return (false, statusSubtitle) }
         return (true, nil)
     }
 
@@ -521,6 +527,7 @@ final class ProjectionSessionCoordinator {
         localStartupID = startupID
         receiver.onListening = { [weak self] port in
             guard let self, self.running, self.localStartupID == startupID else { return }
+            if targetIP == nil { MetadataLog.shared.event("local_listening") }
             var live = config; live.port = port
             self.recordBGStage("5.RTSP:\(port)->发起iAP2")
             self.controlBrowser.start()
@@ -533,6 +540,7 @@ final class ProjectionSessionCoordinator {
     }
 
     func stop(manualCooldown: Bool = true) {
+        let localOnly = running && activeNinebotTarget == nil
         networkStartupTask?.cancel()
         networkStartupTask = nil
         waitingForNetwork = false
@@ -546,13 +554,14 @@ final class ProjectionSessionCoordinator {
         sameDevice.stop()
         controlBrowser.stop()
         receiver.stop()
-        ninebotVehicle.stopProjection()
+        if !localOnly { ninebotVehicle.stopProjection() }
         keepAlive.stop()
         onVideoSurfaceReset?()
         if UIApplication.shared.applicationState == .active {
             UIApplication.shared.isIdleTimerDisabled = false
         }
         statusTitle = "已就绪"
+        if localOnly { onStateChanged?(); return }
         if manualCooldown {
             ninebotVehicle.syncPassiveAutoWake(cooldownSeconds: 45)
         } else {

@@ -66,6 +66,7 @@ final class NinebotOutput {
         private var control: NinebotUDPSocket?
         private var voltageOutput: NinebotUDPSocket?
         private var voltageSentAt: TimeInterval = -1
+        private var nextMetadataFlush: TimeInterval = 0
         private let jpegPacketizer = NinebotJPEGPacketizer()
         private var rateRequest: HomeRateSync.Request?
         private var rateStart = 0.0
@@ -306,6 +307,28 @@ final class NinebotOutput {
                         if error.isRoutingError {
                             disconnectUDP("无法通过 Wi-Fi 到达仪表，正在重试…", now: now)
                             return
+                        }
+                    }
+                }
+                if now >= nextMetadataFlush,
+                   let lastReply, now - lastReply < Self.jpegReplyTimeout,
+                   !boundIP.isEmpty {
+                    nextMetadataFlush = now + 0.2
+                    let metaPackets = Os39MetadataBridge.shared.drainPackets(at: now)
+                    if !metaPackets.isEmpty {
+                        if voltageOutput == nil {
+                            voltageOutput = try? NinebotUDPSocket(localIP: boundIP, localPort: 0, remoteIP: targetIP, remotePort: 16871)
+                        }
+                        if let output = voltageOutput {
+                            for pkt in metaPackets {
+                                do {
+                                    try output.send(pkt, retryOnBackpressure: false)
+                                } catch {
+                                    output.close()
+                                    voltageOutput = nil
+                                    break
+                                }
+                            }
                         }
                     }
                 }
@@ -564,11 +587,13 @@ final class NinebotOutput {
             timer = nil
             if !status.isEmpty { saveJPEGReport(status) }
             if let lastReply, ProcessInfo.processInfo.systemUptime - lastReply < Self.jpegReplyTimeout {
+                try? voltageOutput?.send(Os39MetadataBridge.clearAllPacket(), retryOnBackpressure: false)
                 try? control?.send(jpegPacketizer.bye(timestamp: jpegTimestamp, unixMilliseconds: Self.unixMilliseconds))
             }
             voltageOutput?.close()
             voltageOutput = nil
             voltageSentAt = -1
+            nextMetadataFlush = 0
             control = nil
             video = nil
             decodeQueue.async { [weak self] in

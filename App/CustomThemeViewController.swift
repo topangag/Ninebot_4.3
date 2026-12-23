@@ -40,6 +40,7 @@ final class CustomThemeViewController: UIViewController, UIDocumentPickerDelegat
     private let progressBar = UIProgressView(progressViewStyle: .default)
     private let bootFpsSeg = UISegmentedControl(items: ["15 FPS", "20 FPS", "24 FPS", "30 FPS"])
     private let hostField = UITextField()
+    private let slotPicker = UISegmentedControl(items: ["仪表当前", "自定义 A", "自定义 B", "自定义 C"])
     private let pushButton = UIButton(type: .system)
     private let exportButton = UIButton(type: .system)
 
@@ -149,9 +150,11 @@ final class CustomThemeViewController: UIViewController, UIDocumentPickerDelegat
         pushButton.alpha = 0.5
         pushButton.addTarget(self, action: #selector(pushToDevice), for: .touchUpInside)
 
-        let resetBtn = makeButton("一键恢复车机内置默认主题", bg: UIColor(red: 0.38, green: 0.12, blue: 0.16, alpha: 1), action: #selector(resetDevice))
+        slotPicker.selectedSegmentIndex = 0
+        let logBtn = makeButton("读取仪表日志并导出 CSV", bg: .systemIndigo, action: #selector(exportDashboardLog))
+        let resetBtn = makeButton("重置仪表当前槽（与上方推送目标无关）", bg: UIColor(red: 0.38, green: 0.12, blue: 0.16, alpha: 1), action: #selector(resetDevice))
 
-        [nameLabel, previewView, bootBadgeLabel, statusLabel, progressBar, rowPick, rowBoot, bootFpsSeg, exportButton, hostField, rowIP, pushButton, resetBtn].forEach {
+        [nameLabel, previewView, bootBadgeLabel, statusLabel, progressBar, rowPick, rowBoot, bootFpsSeg, exportButton, hostField, rowIP, slotPicker, pushButton, logBtn, resetBtn].forEach {
             stack.addArrangedSubview($0)
         }
     }
@@ -385,7 +388,42 @@ final class CustomThemeViewController: UIViewController, UIDocumentPickerDelegat
         }
     }
 
+    @objc private func exportDashboardLog(_ sender: UIButton) {
+        let host = (hostField.text ?? InstrumentRoute.softAP).trimmingCharacters(in: .whitespacesAndNewlines)
+        sender.isEnabled = false
+        statusLabel.text = "请停车，打开仪表的「按键与系统 → 仪表日志」并保持在该页。"
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let (url, count) = try CustomThemeEngine.readDashboardLog(host: host)
+                DispatchQueue.main.async {
+                    sender.isEnabled = true
+                    self.statusLabel.text = "读取完成，共 \(count) 条。可保存到文件或分享。"
+                    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                    sheet.popoverPresentationController?.sourceView = sender
+                    sheet.popoverPresentationController?.sourceRect = sender.bounds
+                    sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
+                    self.present(sheet, animated: true)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    sender.isEnabled = true
+                    self.statusLabel.text = "请确认 OS3.2 仪表已停车并打开「按键与系统 → 仪表日志」。\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
     @objc private func pushToDevice() {
+        let index = slotPicker.selectedSegmentIndex
+        let alert = UIAlertController(title: "确认替换壁纸", message: "将覆盖\(slotPicker.titleForSegment(at: index) ?? "")槽的壁纸和开机动画。指定 A/B/C 需要 OS3.2 且车辆静止。", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "推送", style: .default) { [weak self] _ in
+            self?.sendWallpaper(index == 0 ? nil : index - 1)
+        })
+        present(alert, animated: true)
+    }
+
+    private func sendWallpaper(_ slot: Int?) {
         guard let rfs = activeRfs else { return }
         let host = (hostField.text ?? InstrumentRoute.softAP).trimmingCharacters(in: .whitespacesAndNewlines)
         pushButton.isEnabled = false
@@ -395,7 +433,7 @@ final class CustomThemeViewController: UIViewController, UIDocumentPickerDelegat
 
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let (gen, _) = try CustomThemeEngine.pushRfs(host: host, rfsData: rfs) { sent, tot in
+                let (gen, _) = try CustomThemeEngine.pushRfs(host: host, rfsData: rfs, slot: slot) { sent, tot in
                     DispatchQueue.main.async {
                         self.progressBar.progress = Float(sent) / Float(max(1, tot))
                     }

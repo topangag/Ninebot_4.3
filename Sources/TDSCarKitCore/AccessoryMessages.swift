@@ -21,7 +21,7 @@ public enum AccessoryMessages {
     private static func group(_ id: UInt16, _ values: [IAP2Parameter]) throws -> IAP2Parameter {
         IAP2Parameter(id: id, value: try values.reduce(into: Data()) { $0.append(try $1.encoded()) })
     }
-    public static func identification(name: String, deviceID: String) throws -> IAP2Message {
+    public static func identification(name: String, deviceID: String, metadata: Bool = false) throws -> IAP2Message {
         let mac = deviceID.split(separator: ":").compactMap { UInt8($0, radix: 16) }
         guard mac.count == 6 else { throw ProtocolError.malformed("accessory device ID") }
         var fields = [string(0, name), string(1, "CP-Receiver-1"), string(2, "OEM"), string(3, "SN000001"),
@@ -35,7 +35,23 @@ public enum AccessoryMessages {
             IAP2Parameter(id: 2, value: Data()), IAP2Parameter(id: 3, value: Data(mac))]))
         fields.append(try group(24, [IAP2Parameter(id: 0, value: Data([0, 3])), string(1, "WiFiCarPlay"),
             IAP2Parameter(id: 2, value: Data()), IAP2Parameter(id: 4, value: Data())]))
+        if metadata {
+            fields[6] = IAP2Parameter(id: 6, value: Data([0x43,1, 0x50,0, 0x50,2, 0x52,0, 0x52,3]))
+            fields[7] = IAP2Parameter(id: 7, value: Data([0x43,0, 0x50,1, 0x52,1, 0x52,2]))
+            func capacity(_ id: UInt16, _ count: UInt8) -> IAP2Parameter {
+                IAP2Parameter(id: id, value: Data([0,count]))
+            }
+            fields.append(try group(30, [capacity(0,42), string(1,"RouteGuidance"),
+                capacity(2,64), capacity(4,64), capacity(5,128), capacity(6,8)]))
+        }
         return IAP2Message(id: 0x1d01, parameters: fields)
+    }
+    public static func metadataSubscriptions() throws -> [IAP2Message] {
+        func select(_ id: UInt16) -> IAP2Parameter { IAP2Parameter(id: id, value: Data()) }
+        return [
+            IAP2Message(id: 0x5200, parameters: [IAP2Parameter(id: 0, value: Data([0,42])), select(1), select(2)]),
+            IAP2Message(id: 0x5000, parameters: [try group(0, [1,4,6,12,20].map(select)), try group(1, [0,1,7].map(select))])
+        ]
     }
     public static func startSession(address: String, port: UInt16, deviceID: String, wifi: WiFi? = nil) throws -> IAP2Message {
         // sendCarPlayStartSessionManual calls appendU32TLV for parameter 2.

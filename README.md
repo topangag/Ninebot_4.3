@@ -1,19 +1,26 @@
 # Ninebot_4.3
 
-> **[iOS 1.0.14 与 Asuka V38](https://github.com/topangag/Ninebot_4.3/releases/tag/1.0.14)** 适用于 4.3 英寸 1945 基线。
+> **最新版本**：**[iOS 1.2.2](assets/Ninebot_4.3-1.2.2-unsigned.ipa)** 与 **[Asuka OS 3.9.18](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)** 适用于 4.3 英寸 1945 基线。
 >
-> [Android 0.1.4](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.4) 支持 V38 自定义主题导入、预览、导出及无线推送。
+> [Android 0.1.7](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.4) 支持自定义主题导入、预览、导出及无线推送。
 >
-> [固件源码和验证说明](firmware/V38/) · [自定义主题设计 Skill](skills/nbtheme-creator-pack/SKILL.md) · [下载 Skill ZIP](https://github.com/topangag/Ninebot_4.3/releases/download/1.0.14/nbtheme-creator-pack.zip)
+> [OS 3.9.18 固件源码和验证说明](firmware/OS3.9.18/) · [V38 历史源码](firmware/V38/) · [自定义主题设计 Skill](skills/nbtheme-creator-pack/SKILL.md) · [下载 Skill ZIP](https://github.com/topangag/Ninebot_4.3/releases/download/1.0.14/nbtheme-creator-pack.zip)
 
-面向九号 N3 4.3 英寸仪表的手机配套应用完整源码，包含 **iOS（iPhone）版** 与 **Android（安卓）版**，提供 CarPlay / CarLife 投屏（正在适配）、车辆蓝牙配对以及 **TFT 固件刷写（OTA）工具模块**。
+面向九号 N3 4.3 英寸仪表的手机配套应用与定制固件完整源码，包含 **iOS（iPhone）版**、**Android（安卓）版** 与 **Asuka OS 3 仪表固件源码**，提供 CarPlay / CarLife 投屏、导航与音乐双卡片（含实时专辑封面）、车辆蓝牙配对以及 **TFT 固件刷写（OTA）工具模块**。
 
-- **iOS / iPhone 版**：位于仓库根目录，Release 标签为 `1.0.x`（`.ipa`）
+- **iOS / iPhone 版**：位于仓库根目录，最新未签名安装包为 [`assets/Ninebot_4.3-1.2.2-unsigned.ipa`](assets/Ninebot_4.3-1.2.2-unsigned.ipa)（可使用 SideStore / AltStore 侧载）
+- **最新仪表固件**：[`assets/Asuka-OS3-OS3918-SAFE-SLOT.bin`](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)（源码见 [`firmware/OS3.9.18/`](firmware/OS3.9.18/)）
 - **Android / 安卓版**：位于 [`android/`](android/) 目录，Release 标签为 `android-v0.1.x`（`.apk`）
+
+### 最新更新（Asuka OS 3.9.18 + iOS 1.2.2）
+- **实时专辑封面与低带宽省 Wi-Fi 传输**：iOS 端通过 iAP2 NowPlaying（参数 ID `20`）与 File Transfer Session 2 获取每首歌的专辑封面，裁剪为 `51×51` 圆角 RGB565 后经 UDP `16871`（`OS39_PKT_COVER`）发送至仪表；同一首歌仅发送一次封面（分两批共 5.2 KB），屏蔽每秒进度重发并采用 10 秒静音保活（仪表端 15 秒 TTL + 本地 1 Hz 推算进度），不占用 CarPlay 视频流带宽。
+- **原生 MiSans 中文字体导航与音乐双卡片**：导航路名、歌名与歌手名改用仪表原生 `MiSans_Demibold` FreeType 渲染并支持省略号截断，左侧快捷菜单红光范围与亮度更柔和。
+- **投屏主页恢复与内置菜单防闪屏**：修复投屏切换回主页时星环/壁纸偶发空白；内置菜单改为按页自适应刷新并在进入菜单页时释放 `ring.jpg` 缓存，消除闪屏。
+- **自定义主题隔离**：导入自定义主题壁纸时隐藏原厂 P 档徽标并隔离星环 HUD 元素，避免界面串入。
 
 **MuoM1ng** · [抖音主页](https://www.douyin.com/user/MS4wLjABAAAA6FPt66V9QtKKYDpyu9GQuFowq9ngsZvLzkcKiFVJwFHjlJFLAc7USgD0J9qf-D7Y?from_tab_name=main)
 
-> **说明**：本仓库包含完整的刷固件功能源码（iOS：`NinebotTftOtaClient`、`NinebotTftOtaViewController`、`NinebotTftOtaSessionLogger`、`N3Container.c`、`ikcp.c`/`ikcp.h`；Android：`android/Ninebot_4.3_Android`）
+> **说明**：本仓库包含完整的刷固件功能源码（iOS：`NinebotTftOtaClient`、`NinebotTftOtaViewController`、`NinebotTftOtaSessionLogger`、`N3Container.c`、`ikcp.c`/`ikcp.h`；Android：`android/Ninebot_4.3_Android`）与 Asuka OS 3.9.18 固件源码（`firmware/OS3.9.18/`）。
 
 ## 在 iPhone 上构建
 

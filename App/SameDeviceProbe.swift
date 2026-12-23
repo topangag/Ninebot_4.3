@@ -6,6 +6,27 @@ final class SameDeviceProbe {
     private var parser = IAP2Parser()
     private var generation = UUID()
     private var active = false
+    private var recording: UUID?
+    private var forwardingToVehicle = false
+    private var subscribed = false
+    private func subscribeIfReady() {
+        let logging = recording != nil && recording == MetadataLog.shared.run
+        guard active, authenticated, identified, !subscribed, (logging || forwardingToVehicle) else { return }
+        subscribed = true
+        do {
+            for request in try AccessoryMessages.metadataSubscriptions() {
+                let kind = request.id == 0x5200 ? "route" : "music"
+                do {
+                    try send(request)
+                    if logging { MetadataLog.shared.event(kind + "_sent") }
+                } catch {
+                    if logging { MetadataLog.shared.event(kind + "_send_failed") }
+                }
+            }
+        } catch {
+            if logging { MetadataLog.shared.event("encode_failed") }
+        }
+    }
     private var linked = false
     private var authenticated = false
     private var identified = false
@@ -13,6 +34,8 @@ final class SameDeviceProbe {
     private var acknowledgement: UInt8 = 0
     private var lastPayloadSequence: UInt8?
     private var session: UInt8 = 1
+    private var fileTransferSession: UInt8?
+    private var ftBuffers: [UInt8: Data] = [:]
     private var identity: AccessoryIdentity?
     private var configuration: ReceiverConfiguration?
     private var messageBytes = Data()
@@ -26,6 +49,10 @@ final class SameDeviceProbe {
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, expectsLocalControl: Bool = true) {
         stop(); active = true; self.identity = identity; self.configuration = configuration
         self.expectsLocalControl = expectsLocalControl
+        recording = configuration.ninebotAddress == nil ? MetadataLog.shared.run : nil
+        forwardingToVehicle = configuration.ninebotAddress != nil
+        if forwardingToVehicle { Os39MetadataBridge.shared.reset() }
+        if recording != nil { MetadataLog.shared.event("session_start") }
         let run = generation
         transport.onData = { [weak self] data in self?.receive(data) }
         do {
@@ -37,7 +64,7 @@ final class SameDeviceProbe {
                 guard let self, self.active, self.generation == run else { return }
                 do {
                     let syn = IAP2Packet(control: 0x80, sequence: self.sequence, acknowledgement: 0, session: 0,
-                        payload: Data([1, 5, 8, 0, 7, 0xd0, 0, 0xfa, 3, 3, 1, 0, 1]))
+                        payload: Data([1, 5, 8, 0, 7, 0xd0, 0, 0xfa, 3, 3, 1, 0, 1, 2, 1, 1]))
                     try self.transport.send(syn.encoded())
                 } catch { self.finish(CWL("本机传输写入失败：{1}", [String(describing: error.localizedDescription)])) }
             }
@@ -52,13 +79,17 @@ final class SameDeviceProbe {
         } catch { finish(CWL("本机传输失败：{1}", [String(describing: error.localizedDescription)])) }
     }
     func stop() {
+        if active, recording == MetadataLog.shared.run { MetadataLog.shared.event("session_stop") }
+        if forwardingToVehicle { Os39MetadataBridge.shared.reset() }
+        recording = nil; forwardingToVehicle = false; subscribed = false
         active = false; generation = UUID(); transport.stop(); transport.onData = nil; parser = IAP2Parser()
-        identity = nil; configuration = nil; messageBytes = Data(); sequence = 0x10; acknowledgement = 0
-        session = 1; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlConnected = false
+        identity = nil; configuration = nil; messageBytes = Data(); ftBuffers.removeAll(); sequence = 0x10; acknowledgement = 0
+        session = 1; fileTransferSession = nil; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlConnected = false
     }
     func didConnectControl() {
         guard active else { return }
         controlConnected = true
+        if recording == MetadataLog.shared.run { MetadataLog.shared.event("control_connected") }
         stage(CWL("CarPlay 控制连接已建立，正在协商会话"))
     }
     private func requestSession(_ configuration: ReceiverConfiguration) throws {
@@ -67,7 +98,11 @@ final class SameDeviceProbe {
             deviceID: configuration.deviceID, wifi: wifi))
     }
     private func stage(_ message: String) { onLog?(message); onStage?(message) }
-    private func finish(_ message: String) { onLog?(message); stop(); onFinished?(message) }
+    private func finish(_ message: String) {
+        if recording != nil, recording == MetadataLog.shared.run {
+            MetadataLog.shared.event(!linked ? "link_failed" : !authenticated ? "auth_failed" : !identified ? "identify_failed" : !controlConnected ? "control_failed" : "session_failed")
+        }
+        onLog?(message); stop(); onFinished?(message) }
     private func ack() throws {
         try transport.send(IAP2Packet(control: 0x40, sequence: sequence, acknowledgement: acknowledgement, session: 0).encoded())
     }
@@ -76,6 +111,55 @@ final class SameDeviceProbe {
         try transport.send(IAP2Packet(control: 0x40, sequence: sequence, acknowledgement: acknowledgement,
             session: session, payload: message.encoded()).encoded())
         onLog?(String(format: CWL("发送 iAP2 消息 0x%04X"), message.id))
+    }
+    private func sendFileTransfer(_ payload: Data) throws {
+        guard let ftSession = fileTransferSession else { return }
+        sequence &+= 1
+        try transport.send(IAP2Packet(control: 0x40, sequence: sequence, acknowledgement: acknowledgement,
+            session: ftSession, payload: payload).encoded())
+    }
+    private func handleFileTransfer(_ payload: Data) throws {
+        guard payload.count >= 2 else { return }
+        let ftID = payload[payload.startIndex]
+        let ftType = payload[payload.startIndex + 1]
+        switch ftType {
+        case 0x04: // SETUP
+            guard payload.count >= 10 else { try sendFileTransfer(Data([ftID, 0x02])); return } // CANCEL
+            var size: UInt64 = 0
+            for i in 0..<8 { size = (size << 8) | UInt64(payload[payload.startIndex + 2 + i]) }
+            if size > 0 && size <= 524_288 {
+                if ftBuffers.count >= 4 { ftBuffers.removeAll() }
+                ftBuffers[ftID] = Data(capacity: Int(size))
+                try sendFileTransfer(Data([ftID, 0x01])) // START (0x01 per iAP2 spec)
+            } else {
+                try sendFileTransfer(Data([ftID, 0x02])) // CANCEL (0x02 per iAP2 spec)
+            }
+        case 0x02, 0x03, 0x06: // CANCEL / PAUSE / FAILURE
+            ftBuffers.removeValue(forKey: ftID)
+        default:
+            if (ftType & 0x0F) == 0 { // DATA (0x00), FIRST (0x80), LAST (0x40), FIRST_AND_LAST (0xC0)
+                if (ftType & 0x80) != 0 && ftBuffers[ftID] == nil {
+                    ftBuffers[ftID] = Data()
+                }
+                if var buf = ftBuffers[ftID] {
+                    let chunk = payload.dropFirst(2)
+                    if buf.count + chunk.count <= 524_288 {
+                        buf.append(contentsOf: chunk)
+                        ftBuffers[ftID] = buf
+                    } else {
+                        ftBuffers.removeValue(forKey: ftID)
+                        try sendFileTransfer(Data([ftID, 0x02])) // CANCEL oversized
+                        return
+                    }
+                }
+                if (ftType & 0x40) != 0 { // LAST
+                    try sendFileTransfer(Data([ftID, 0x05])) // SUCCESS (0x05 per iAP2 spec)
+                    if let completed = ftBuffers.removeValue(forKey: ftID), forwardingToVehicle {
+                        Os39MetadataBridge.shared.receiveArtwork(completed, transferID: ftID)
+                    }
+                }
+            }
+        }
     }
     private func receive(_ data: Data) {
         guard active else { return }
@@ -89,10 +173,27 @@ final class SameDeviceProbe {
                     if packet.control & 0x80 != 0 {
                         guard packet.payload.count >= 13 else { throw ProtocolError.malformed(CWL("iAP2 SYN 长度不足")) }
                         session = packet.payload[packet.payload.startIndex + 10]
+                        fileTransferSession = nil
+                        var off = 10
+                        while off + 2 < packet.payload.count {
+                            let sid = packet.payload[packet.payload.startIndex + off]
+                            let stype = packet.payload[packet.payload.startIndex + off + 1]
+                            if stype == 0 { session = sid }
+                            else if stype == 1 { fileTransferSession = sid }
+                            off += 3
+                        }
                         linked = true; try ack(); stage(CWL("本机 iAP2 链路已连接，正在等待配件认证"))
                         continue
                     }
-                    guard linked, packet.session == session, !packet.payload.isEmpty else { continue }
+                    guard linked, !packet.payload.isEmpty else { continue }
+                    if let ftSession = fileTransferSession, packet.session == ftSession {
+                        try ack()
+                        if lastPayloadSequence == packet.sequence { continue }
+                        lastPayloadSequence = packet.sequence
+                        try handleFileTransfer(packet.payload)
+                        continue
+                    }
+                    guard packet.session == session else { continue }
                     try ack()
                     if lastPayloadSequence == packet.sequence { continue }
                     lastPayloadSequence = packet.sequence
@@ -113,6 +214,18 @@ final class SameDeviceProbe {
     }
     private func handle(_ message: IAP2Message) throws {
         guard let identity, let configuration else { return }
+        let logging = recording != nil && recording == MetadataLog.shared.run
+        let wantsMetadata = logging || forwardingToVehicle
+        if [0x5001,0x5201,0x5202].contains(message.id) {
+            if subscribed, authenticated, identified {
+                if logging { MetadataLog.shared.receive(message) }
+                if forwardingToVehicle { Os39MetadataBridge.shared.receive(message) }
+            }
+            return
+        }
+        if logging, [0xaa04,0xaa05,0x1d00,0x1d02,0x1d03,0x4300].contains(message.id) {
+            MetadataLog.shared.event(String(format: "rx_%04X", message.id))
+        }
         onLog?(String(format: CWL("收到 iAP2 消息 0x%04X"), message.id))
         switch message.id {
         case 0xaa00:
@@ -121,11 +234,11 @@ final class SameDeviceProbe {
             guard let challenge = message.parameters.first(where: { $0.id == 0 })?.value else { throw ProtocolError.malformed(CWL("缺少认证挑战")) }
             try send(IAP2Message(id: 0xaa03, parameters: [IAP2Parameter(id: 0, value: identity.sign(challenge: challenge))]))
         case 0xaa04: finish(CWL("iOS 拒绝了配件认证（0xAA04）"))
-        case 0xaa05: authenticated = true; stage(CWL("iOS 已接受配件认证"))
-        case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID))
-        case 0x1d02: identified = true; stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
+        case 0xaa05: authenticated = true; subscribeIfReady(); stage(CWL("iOS 已接受配件认证"))
+        case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID, metadata: wantsMetadata))
+        case 0x1d02: identified = true; subscribeIfReady(); stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
         case 0x1d03:
-            let rejected = message.parameters.map { String(format: "%04X:%@", $0.id, $0.value.prefix(32).map { String(format: "%02X", $0) }.joined()) }.joined(separator: ",")
+            let rejected = message.parameters.map { String($0.id) }.joined(separator: ",")
             finish(CWL("iOS 拒绝了配件识别（0x1D03）：{1}", [String(describing: rejected)]))
         case 0x4300:
             guard authenticated, identified else { throw ProtocolError.malformed(CWL("认证或识别完成前收到 CarPlay 可用通知")) }
