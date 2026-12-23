@@ -2,7 +2,7 @@
 
 > **最新版本**：**[iOS 1.2.2](assets/Ninebot_4.3-1.2.2-unsigned.ipa)** 与 **[Asuka OS 3.9.18](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)** 适用于 4.3 英寸 1945 基线。
 >
-> [Android 0.1.7](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.4) 支持自定义主题导入、预览、导出及无线推送。
+> [Android 0.1.8](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.8) 同步对齐 iOS 1.2.2 与 Asuka OS 3.9.18：新增导航与音乐双卡片（含实时专辑封面）、自定义主题槽位选择（A/B/C）及仪表日志 CSV 导出。
 >
 > [OS 3.9.18 固件源码和验证说明](firmware/OS3.9.18/) · [V38 历史源码](firmware/V38/) · [自定义主题设计 Skill](skills/nbtheme-creator-pack/SKILL.md) · [下载 Skill ZIP](https://github.com/topangag/Ninebot_4.3/releases/download/1.0.14/nbtheme-creator-pack.zip)
 
