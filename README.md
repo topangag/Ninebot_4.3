@@ -71,8 +71,8 @@ open Ninebot_4.3.xcodeproj
 | **开机动画** | 主题包现已支持自定义开机动画。目前仅在 **OS3.1 V1** 固件上实测可正常显示；其他固件可能不会显示对应的开机动画（主题界面本身不受影响） |
 | **目录结构** | `nbtheme-replicas/<主题>/`：`.nbtheme` 主题包与界面截图 |
 
-<details>
-<summary><b>点击展开 / 收起主题列表（8 套）</b></summary>
+
+
 
 | 主题                 | 说明                                                                                                        | 界面截图                                                            | 主题文件                                                                                  |
 | :----------------- | :-------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------: | :------------------------------------------------------------------------------------ |
@@ -85,7 +85,7 @@ open Ninebot_4.3.xcodeproj
 | **极星仪表** | 灵感来自极星 Polestar 数字仪表（不含品牌文字）：深灰底色，两条悬浮深色竖线分成三列且内容左对齐——左列大号车速，中列电量 % / 续航 km / 实时功率 kW，右列灯光、档位、TCS / TEMP / CHG 与边撑，激活为橙色、未激活为灰色，顶部居中时钟；开机动画为星形 logo 渐亮后进入仪表自检 | ![极星仪表](nbtheme-replicas/polestar_design/preview_2.png) | [`polestar_design_43.nbtheme`](nbtheme-replicas/polestar_design/polestar_design_43.nbtheme) |
 | **星际航行 · 8BIT** | 原创 8-bit 像素风：星空光粒从车速中央向四周辐射，档位越快（P→A→E→D→S→X1→X2）、车速越高，景深越通透、星流感越强；左侧档位阶梯（当前档放大，上下为相邻暗色档位，换挡带故障风横移），右侧功率 kW 超过 3.5 kW 变橙并抖动；车速超过 45 km/h 进入红色模式，只保留车速与功率（功率移到车速下方）；左上时钟、右上 BT / WIFI，底栏灯光、TCS / TEMP / CHG、闪电电量与续航；开机动画为黑屏渐入曲率飞行、骤停后仪表从消失点飞入，再平滑过渡到当前档位背景 | ![星际航行 · 8BIT](nbtheme-replicas/star_voyage_8bit/preview_2.png) | [`star_voyage_8bit_43.nbtheme`](nbtheme-replicas/star_voyage_8bit/star_voyage_8bit_43.nbtheme) |
 
-</details>
+
 
 > 截图为 480×272 离线预览渲染。EVA、KTM、BMW、米系 UI 四套主题来自 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)：EVA、KTM、BMW 复刻自其中的 `.ntm` 主题，米系 UI 复刻自该固件内置的仪表界面。赛博朋克 2077 · 骇入主题的设计受抖音作者 **王Ly** 的视频启发，感谢王Ly。
 
