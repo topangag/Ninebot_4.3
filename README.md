@@ -10,7 +10,7 @@
 
 - **iOS / iPhone 版**：位于仓库根目录，最新未签名安装包为 [`assets/Ninebot_4.3-1.2.2-unsigned.ipa`](assets/Ninebot_4.3-1.2.2-unsigned.ipa)（可使用 SideStore / AltStore 侧载）
 - **最新仪表固件**：[`assets/Asuka-OS3-OS3918-SAFE-SLOT.bin`](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)（源码见 [`firmware/OS3.9.18/`](firmware/OS3.9.18/)）
-- **Android / 安卓版**：位于 [`android/`](android/) 目录，Release 标签为 `android-v0.1.x`（`.apk`）
+- **Android / 安卓版**：位于 [`android/`](android/) 目录，最新版 Release 标签为 `android-v0.1.8`（`.apk`）
 
 ### 最新更新（Asuka OS 3.9.18 + iOS 1.2.2，相对 OS 3.1 V1）
 - **新增导航与音乐双卡片（含实时专辑封面）**：通过 UDP `16871`（`N3MD` v1）将 iPhone 实时导航指令与音乐信息推送至仪表星环主页；支持通过 iAP2 NowPlaying（参数 ID `20`）与 File Transfer Session 2 传输每首歌的 `51×51` 圆角 RGB565 专辑封面（`OS39_PKT_COVER`），采用**静态 BSS 缓冲零 CMA 占用**。
@@ -19,7 +19,6 @@
 - **修复投屏切回主页空白**：修复 CarPlay 启动或退出切回主页时星环与壁纸偶发空白的问题，退场时延后解码 `ring.jpg` 并在切换完成后主动刷新。
 - **消除内置菜单闪屏并优化分页面资源调度**：缓存菜单行布局、进入内置菜单等页面（`page >= 4`）时主动释放 `ring.jpg` 缓存（261 KB CMA），并按页面调整刷新频率以降低 CPU/内存抖动。
 - **自定义主题隔离优化**：导入自定义主题壁纸时隐藏原厂 P 档徽标并彻底隔离星环 HUD 元素，避免星环组件串入自定义壁纸。
-- **GE2D 阶段一安全探测与日志增强**：保留阶段一硬件探测与诊断遥测（常规模式 MMIO 保持冻结以确保全页面稳定），完善性能日志以便后续评估阶段二 CmdQ 硬件加速。
 
 **MuoM1ng** · [抖音主页](https://www.douyin.com/user/MS4wLjABAAAA6FPt66V9QtKKYDpyu9GQuFowq9ngsZvLzkcKiFVJwFHjlJFLAc7USgD0J9qf-D7Y?from_tab_name=main)
 
