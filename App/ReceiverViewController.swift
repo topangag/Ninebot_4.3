@@ -216,24 +216,18 @@ final class ReceiverViewController: UIViewController {
         ])
         stack.addArrangedSubview(videoCard)
 
-        for label in [wifiBadgeLabel,homeRateLabel,ringRateLabel,projectionRateLabel] {
-            label.font = .systemFont(ofSize:14)
-            label.textColor = .secondaryLabel
-        }
-        stack.addArrangedSubview(makeGroupedSection(title:"显示与固件",rows:[
-            makeGroupRow(icon:"circle.dashed",iconBg:.systemRed,title:"星环刷新率",customDetail:ringRateLabel,action:#selector(chooseRingRate)),
-            makeGroupRow(icon:"photo",iconBg:.systemTeal,title:"动态壁纸帧率",customDetail:homeRateLabel,action:#selector(chooseHomeRate)),
-            makeGroupRow(icon:"speedometer",iconBg:.systemIndigo,title:"CarPlay 帧率",customDetail:projectionRateLabel,action:#selector(chooseProjectionRate)),
-            makeGroupRow(icon:"map",iconBg:.systemIndigo,title:"本机 CarPlay 测试",action:#selector(metadataMenu)),
-            makeGroupRow(icon:"waveform.path.ecg",iconBg:.systemGreen,title:"仪表投屏诊断",action:#selector(showProjectionReport)),
-            makeGroupRow(icon:"chart.bar",iconBg:.systemBlue,title:"仪表性能日志",action:#selector(showAsukaPerformance)),
-            makeGroupRow(icon:"arrow.down.circle.fill",iconBg:.systemOrange,title:"仪表固件刷写",action:#selector(openTftOta))
+        wifiBadgeLabel.font = .systemFont(ofSize: 14)
+        wifiBadgeLabel.textColor = .secondaryLabel
+
+        stack.addArrangedSubview(makeGroupedSection(title: "壁纸与固件", rows: [
+            makeGroupRow(icon: "photo.on.rectangle.angled", iconBg: .systemTeal, title: "壁纸市场", detail: "在线下载 / 自定义", action: #selector(openWallpaperMarket)),
+            makeGroupRow(icon: "arrow.down.circle.fill", iconBg: .systemOrange, title: "仪表固件刷写", action: #selector(openTftOta))
         ]))
-        stack.addArrangedSubview(makeGroupedSection(title:"连接",rows:[
-            makeGroupRow(icon:"wave.3.right",iconBg:.systemGreen,title:"车辆配对与认证",action:#selector(openVehiclePairing)),
-            makeGroupRow(icon:"wifi",iconBg:.systemBlue,title:"CarPlay Wi-Fi",customDetail:wifiBadgeLabel,action:#selector(openWiFiConfig))
+        stack.addArrangedSubview(makeGroupedSection(title: "连接", rows: [
+            makeGroupRow(icon: "wave.3.right", iconBg: .systemGreen, title: "车辆配对与认证", action: #selector(openVehiclePairing)),
+            makeGroupRow(icon: "wifi", iconBg: .systemBlue, title: "CarPlay Wi-Fi", customDetail: wifiBadgeLabel, action: #selector(openWiFiConfig))
         ]))
-                let author = UIButton(type: .system)
+        let author = UIButton(type: .system)
         author.setTitle("MuoM1ng · 抖音主页 ↗", for: .normal)
         author.accessibilityLabel = "打开 MuoM1ng 的抖音主页"
         author.addAction(UIAction { _ in
@@ -259,7 +253,12 @@ final class ReceiverViewController: UIViewController {
         licenseLabel.textAlignment = .center
         stack.setCustomSpacing(4, after: references)
         stack.addArrangedSubview(licenseLabel)
-        NotificationCenter.default.addObserver(self,selector:#selector(updateRates),name:HomeRateSync.changed,object:nil)
+
+        let exportLogRow = makeGroupedSection(title: "日志", rows: [
+            makeGroupRow(icon: "square.and.arrow.up", iconBg: .systemIndigo, title: "导出日志", detail: "仪表 CSV / 运行日志", action: #selector(openExportLogMenu(_:)))
+        ])
+        stack.setCustomSpacing(18, after: licenseLabel)
+        stack.addArrangedSubview(exportLogRow)
     }
     @objc private func showAsukaPerformance() {
         let alert = UIAlertController(title:"仪表性能日志", message:AsukaPerformance.shared.summary(), preferredStyle:.alert)
@@ -436,6 +435,150 @@ final class ReceiverViewController: UIViewController {
         })
         alert.addAction(UIAlertAction(title: "好", style: .cancel))
         present(alert, animated: true)
+    }
+
+    @objc private func openWallpaperMarket() {
+        navigationController?.pushViewController(CustomThemeViewController(), animated: true)
+    }
+
+    @objc private func openExportLogMenu(_ sender: UIControl) {
+        let sheet = UIAlertController(
+            title: "导出日志",
+            message: "导出仪表 CSV 日志前，请先停车并打开仪表「按键与系统 → 仪表日志」。",
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(UIAlertAction(title: "导出仪表日志 (CSV)", style: .default) { [weak self] _ in
+            self?.exportDashboardLogCSV(sourceView: sender)
+        })
+        sheet.addAction(UIAlertAction(title: "导出 App 运行日志 (TXT)", style: .default) { [weak self] _ in
+            self?.exportRuntimeLogFile(sourceView: sender)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = sender
+            pop.sourceRect = sender.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func exportDashboardLogCSV(sourceView: UIView) {
+        let cancelLock = NSLock()
+        var cancelled = false
+        let isCancelled: () -> Bool = {
+            cancelLock.lock(); defer { cancelLock.unlock() }
+            return cancelled
+        }
+
+        // Order candidate hosts by current Wi-Fi subnet first (Direct 192.168.169.1 vs SoftAP 192.168.100.1).
+        var hosts: [String] = []
+        let localIP = ReceiverConfiguration.wifiIPv4Address()
+        if let local = localIP {
+            let preferred = InstrumentRoute.target(configured: coordinator.savedNinebotAddress, local: local)
+            if !hosts.contains(preferred) { hosts.append(preferred) }
+        }
+        for candidate in [InstrumentRoute.direct, InstrumentRoute.softAP] where !hosts.contains(candidate) {
+            hosts.append(candidate)
+        }
+
+        let loading = UIAlertController(
+            title: "正在读取仪表日志",
+            message: "请保持仪表停留在「按键与系统 → 仪表日志」页面…",
+            preferredStyle: .alert
+        )
+        loading.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+            cancelLock.lock(); cancelled = true; cancelLock.unlock()
+        })
+
+        // Start network I/O ONLY after alert presentation completes so fast errors never drop dismiss().
+        present(loading, animated: true) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                var errors: [String] = []
+                var result: (URL, Int)?
+                for host in hosts {
+                    if isCancelled() { break }
+                    do {
+                        result = try CustomThemeEngine.readDashboardLog(
+                            host: host,
+                            shouldCancel: isCancelled,
+                            progress: { msg in
+                                DispatchQueue.main.async {
+                                    if !isCancelled() { loading.message = msg }
+                                }
+                            }
+                        )
+                        break
+                    } catch {
+                        errors.append("\(host): \(error.localizedDescription)")
+                    }
+                }
+                DispatchQueue.main.async {
+                    if isCancelled() { return }
+                    let finish: () -> Void = { [weak self] in
+                        guard let self else { return }
+                        if let (url, count) = result {
+                            let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                            if let pop = share.popoverPresentationController {
+                                pop.sourceView = sourceView
+                                pop.sourceRect = sourceView.bounds
+                            }
+                            share.completionWithItemsHandler = { _, _, _, _ in
+                                try? FileManager.default.removeItem(at: url)
+                            }
+                            self.present(share, animated: true)
+                            self.coordinator.log("已导出仪表日志 CSV（共 \(count) 条）")
+                        } else {
+                            let wifiNote = localIP.map { "当前 Wi-Fi IP：\($0)\n" } ?? "未检测到 Wi-Fi 连接\n"
+                            let errMsg = errors.isEmpty ? "未知错误" : errors.joined(separator: "\n")
+                            let fail = UIAlertController(
+                                title: "读取仪表日志失败",
+                                message: "\(wifiNote)请确认已连接仪表 Wi-Fi、车辆已停车并打开「按键与系统 → 仪表日志」。\n\n\(errMsg)",
+                                preferredStyle: .alert
+                            )
+                            fail.addAction(UIAlertAction(title: "好", style: .default))
+                            self.present(fail, animated: true)
+                        }
+                    }
+                    if loading.presentingViewController != nil {
+                        loading.dismiss(animated: true, completion: finish)
+                    } else {
+                        finish()
+                    }
+                }
+            }
+        }
+    }
+
+    private func exportRuntimeLogFile(sourceView: UIView) {
+        let vehicle = coordinator.ninebotVehicle
+        let hasTftInfo = vehicle.tftPartNumber != nil || vehicle.tftVersion != nil || !vehicle.tftDiagnosticLogs.isEmpty
+        var combinedLines: [String] = []
+        if hasTftInfo {
+            combinedLines.append(vehicle.tftDiagnosticSummaryText().trimmingCharacters(in: .whitespacesAndNewlines))
+            combinedLines.append("---------------------------")
+        }
+        combinedLines.append(contentsOf: coordinator.logLines)
+        let fullLogText = combinedLines.isEmpty ? "暂无运行日志" : combinedLines.joined(separator: "\n")
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let fileName = "Ninebot43_AppLog_\(formatter.string(from: Date())).txt"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        do {
+            try fullLogText.write(to: url, atomically: true, encoding: .utf8)
+            let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            if let pop = share.popoverPresentationController {
+                pop.sourceView = sourceView
+                pop.sourceRect = sourceView.bounds
+            }
+            share.completionWithItemsHandler = { _, _, _, _ in
+                try? FileManager.default.removeItem(at: url)
+            }
+            present(share, animated: true)
+        } catch {
+            let alert = UIAlertController(title: "导出失败", message: error.localizedDescription, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+        }
     }
 
     @objc private func openTftOta() {

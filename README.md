@@ -1,18 +1,22 @@
 # Ninebot_4.3
 
-> **最新版本**：**[iOS 1.2.2](assets/Ninebot_4.3-1.2.2-unsigned.ipa)** 与 **[Asuka OS 3.9.18](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)** 适用于 4.3 英寸 1945 基线。
+> **[iOS 1.2.7（Build 74）与 Asuka OS4.1 V146 预发布版](https://github.com/topangag/Ninebot_4.3/releases/tag/1.2.7)** · 九号 4.3 英寸仪表，原厂 1945 基线。仅供停车复测，尚未完成实车及官方 App 兼容性验证。
 >
 > [Android 0.1.8](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.8) 同步对齐 iOS 1.2.2 与 Asuka OS 3.9.18：新增导航与音乐双卡片（含实时专辑封面）、自定义主题槽位选择（A/B/C）及仪表日志 CSV 导出。
 >
 > [OS 3.9.18 固件源码和验证说明](firmware/OS3.9.18/) · [V38 历史源码](firmware/V38/) · [自定义主题设计 Skill](skills/nbtheme-creator-pack/SKILL.md) · [下载 Skill ZIP](https://github.com/topangag/Ninebot_4.3/releases/download/1.0.14/nbtheme-creator-pack.zip)
 
-面向九号 N3 4.3 英寸仪表的手机配套应用与定制固件完整源码，包含 **iOS（iPhone）版**、**Android（安卓）版** 与 **Asuka OS 3 仪表固件源码**，提供 CarPlay / CarLife 投屏、导航与音乐双卡片（含实时专辑封面）、车辆蓝牙配对以及 **TFT 固件刷写（OTA）工具模块**。
+面向九号 4.3 英寸仪表的手机配套应用与定制固件完整源码，包含 **iOS（iPhone）版**、**Android（安卓）版** 与 **Asuka OS 仪表固件源码**，提供 CarPlay / CarLife 投屏、导航与音乐双卡片（含实时专辑封面）、车辆蓝牙配对以及 **TFT 固件刷写（OTA）工具模块**。
 
-- **iOS / iPhone 版**：位于仓库根目录，最新未签名安装包为 [`assets/Ninebot_4.3-1.2.2-unsigned.ipa`](assets/Ninebot_4.3-1.2.2-unsigned.ipa)（可使用 SideStore / AltStore 侧载）
-- **最新仪表固件**：[`assets/Asuka-OS3-OS3918-SAFE-SLOT.bin`](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)（源码见 [`firmware/OS3.9.18/`](firmware/OS3.9.18/)）
+- **iOS / iPhone 版**　[下载 1.2.7 未签名 IPA](https://github.com/topangag/Ninebot_4.3/releases/download/1.2.7/Ninebot_4.3-1.2.7-unsigned.ipa) · [应用源码](App/) · [核心源码](Sources/)。需自行签名。原版 IPA 内含可提取的共享配件身份材料。
+- **仪表固件**　[下载 OS4.1 V146 停车测试版](assets/Asuka-OS4-OS41-V146-SAFE-SLOT.bin) · [源码及验证结果](firmware/OS4.1-V146/) · [历史版本 OS 3.9.18](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)
 - **Android / 安卓版**：位于 [`android/`](android/) 目录，最新版 Release 标签为 `android-v0.1.8`（`.apk`）
 
-### 最新更新（Asuka OS 3.9.18 + iOS 1.2.2，相对 OS 3.1 V1）
+### Asuka OS4.1 V146 更新
+
+MiOS 增加绿色 H 驻坡提示，保留 R 倒车提示。修复首次导入空壁纸槽位失败的问题，调整启动动画内存管理、切页过渡和主页降频逻辑。主机回归 80/80 通过，QEMU 绑定 36/36 帧启动动画。实车帧率改善和驻坡信号仍待验证。
+
+### 历史更新（Asuka OS 3.9.18 + iOS 1.2.2，相对 OS 3.1 V1）
 - **新增导航与音乐双卡片（含实时专辑封面）**：通过 UDP `16871`（`N3MD` v1）将 iPhone 实时导航指令与音乐信息推送至仪表星环主页；支持通过 iAP2 NowPlaying（参数 ID `20`）与 File Transfer Session 2 传输每首歌的 `51×51` 圆角 RGB565 专辑封面（`OS39_PKT_COVER`），采用**静态 BSS 缓冲零 CMA 占用**。
 - **低带宽省 Wi-Fi 传输策略**：同一首歌仅发送一次封面（分两批共 5.2 KB），屏蔽每秒播放进度重发，仅在切歌、播放/暂停状态变化、时长变化或拖拽进度（≥4 秒）时立即发送；采用 10 秒静音保活（仪表端 15 秒 TTL + 本地 1 Hz 推算进度），不挤占 CarPlay 视频流带宽。
 - **原生中文字体与左侧菜单观感优化**：导航路名、歌名与歌手名改用仪表原生 `MiSans_Demibold` FreeType 渲染并支持 `LV_LABEL_LONG_DOT` 省略号截断；柔和化左侧快捷菜单红色光晕范围与亮度。

@@ -19,6 +19,11 @@ final class Os39MetadataBridge: @unchecked Sendable {
     static let coverBytes: Int = 51 * 51 * 2 // 5202 B RGB565
     static let coverChunkBytes: Int = 867    // 6 * 867 == 5202 exact
     static let coverChunkCount: Int = 6
+    static let coverHDMaxBytes: Int = 24_576
+    static let coverHDChunkBytes: Int = 896
+    static let coverHDMaxChunks: Int = 28
+    static let capHDCover: UInt16 = 0x0008
+    static let capsAll: UInt16 = 0x000F
 
     enum PacketKind: UInt8 {
         case nav        = 1
@@ -28,6 +33,16 @@ final class Os39MetadataBridge: @unchecked Sendable {
         case clearAll   = 5
         case caps       = 6
         case cover      = 7
+        case coverHD    = 8
+    }
+
+    struct CoverHD {
+        let jpeg: Data
+        let width: Int
+        let height: Int
+        let contentID: UInt32
+        let crc32: UInt32
+        let chunkCount: Int
     }
 
     enum NavDirection: UInt8 {
@@ -78,6 +93,7 @@ final class Os39MetadataBridge: @unchecked Sendable {
         var trackID: UInt32 = 0
         var artworkTransferID: UInt8? = nil
         var coverRGB565: Data? = nil
+        var coverHD: CoverHD? = nil
         var coverTrackID: UInt32 = 0
     }
 
@@ -88,21 +104,70 @@ final class Os39MetadataBridge: @unchecked Sendable {
     private var musicSeq: UInt16 = 0
     private var coverSeq: UInt16 = 0
     private var capsSent = false
+    private var lastCapsSentAt: TimeInterval = -10
+    private var peerSupportsHD = false
     private var navDirty = false
     private var musicDirty = false
     private var coverNextChunk: Int = 6
+    private var hdNextChunk: Int = 0
+    private var hdSentContentID: UInt32 = 0
     private var lastSentCoverTrackID: UInt32 = 0
     private var pendingArtworks: [UInt8: Data] = [:]
+    private var pendingArtworksHD: [UInt8: CoverHD] = [:]
     private var pendingClearNav = false
     private var pendingClearMusic = false
     private var pendingClearAll = false
     private var lastNavSentAt: TimeInterval = -10
     private var lastMusicSentAt: TimeInterval = -10
+    private var lastCoverSentAt: TimeInterval = -10
+    private var lastHDSentAt: TimeInterval = -10
+    private static let coverRetransmitInterval: TimeInterval = 6.0
+    private static let capsRetryInterval: TimeInterval = 3.0
+
+    var onLog: ((String) -> Void)?
 
     // Privacy-safe counters only
     private(set) var navRxCount: Int = 0
     private(set) var musicRxCount: Int = 0
     private(set) var coverRxCount: Int = 0
+    private(set) var coverChunksSent: Int = 0
+
+    var hasPendingHDChunks: Bool {
+        lock.withLock {
+            guard peerSupportsHD, music.active, music.playState != .stopped,
+                  coverNextChunk >= Self.coverChunkCount,
+                  let hd = music.coverHD, music.coverTrackID == music.trackID else { return false }
+            return hdNextChunk < hd.chunkCount && hdSentContentID != hd.contentID
+        }
+    }
+
+    func resetPeerCaps() {
+        lock.withLock {
+            capsSent = false
+            peerSupportsHD = false
+            lastCapsSentAt = -10
+            hdNextChunk = 0
+            hdSentContentID = 0
+        }
+    }
+
+    func receiveInstrumentPacket(_ data: Data) {
+        guard data.count >= 12,
+              data[0] == 0x4E, data[1] == 0x33, data[2] == 0x4D, data[3] == 0x44,
+              data[4] == Self.version, data[5] == PacketKind.caps.rawValue else { return }
+        let flags = UInt16(data[8]) | (UInt16(data[9]) << 8)
+        let hd = (flags & Self.capHDCover) != 0
+        lock.withLock {
+            let becameHD = hd && !peerSupportsHD
+            peerSupportsHD = hd
+            if becameHD {
+                hdNextChunk = 0
+                hdSentContentID = 0
+                lastHDSentAt = -10
+                onLog?(String(format: "[META] instrument CAPS ACK flags=0x%04X hd=1", flags))
+            }
+        }
+    }
 
     func reset() {
         lock.withLock {
@@ -110,33 +175,74 @@ final class Os39MetadataBridge: @unchecked Sendable {
             nav = NavState()
             music = MusicState()
             capsSent = false
+            lastCapsSentAt = -10
+            peerSupportsHD = false
             navDirty = false
             musicDirty = false
             coverNextChunk = Self.coverChunkCount
+            hdNextChunk = 0
+            hdSentContentID = 0
             lastSentCoverTrackID = 0
             pendingArtworks.removeAll()
+            pendingArtworksHD.removeAll()
             pendingClearNav = false
             pendingClearMusic = false
             pendingClearAll = hadAny
             lastNavSentAt = -10
             lastMusicSentAt = -10
+            lastCoverSentAt = -10
+            lastHDSentAt = -10
+        }
+    }
+
+    /// Triggers immediate retransmission of current album artwork (e.g. after CarPlay exit or UDP rebuild).
+    func requestCoverRetransmit() {
+        lock.withLock {
+            capsSent = false
+            lastCapsSentAt = -10
+            if music.active && music.coverRGB565 != nil && music.coverTrackID == music.trackID {
+                coverNextChunk = 0
+                hdNextChunk = 0
+                hdSentContentID = 0
+                lastCoverSentAt = -10
+                lastHDSentAt = -10
+                musicDirty = true
+            }
         }
     }
 
     /// Receives raw JPEG/PNG album artwork bytes from iAP2 File Transfer Session 2.
     func receiveArtwork(_ imageData: Data, transferID: UInt8) {
-        guard let rgb565 = Self.renderCoverRGB565(from: imageData) else { return }
+        guard let rgb565 = Self.renderCoverRGB565(from: imageData) else {
+            onLog?(String(format: "[META] artwork ftID=%u decode failed (%d B)", transferID, imageData.count))
+            return
+        }
+        let hd = Self.renderCoverHDJpeg(from: imageData)
         lock.withLock {
             coverRxCount += 1
-            if pendingArtworks.count >= 4 { pendingArtworks.removeAll() }
+            if pendingArtworks.count >= 4 {
+                pendingArtworks.removeAll()
+                pendingArtworksHD.removeAll()
+            }
             pendingArtworks[transferID] = rgb565
+            if let hd { pendingArtworksHD[transferID] = hd } else { pendingArtworksHD.removeValue(forKey: transferID) }
             if music.active && music.trackID != 0 &&
-                music.trackID != lastSentCoverTrackID &&
-                (music.artworkTransferID == nil || music.artworkTransferID == transferID) {
+                music.artworkTransferID == transferID {
+                pendingArtworks.removeValue(forKey: transferID)
+                pendingArtworksHD.removeValue(forKey: transferID)
+                music.artworkTransferID = transferID
                 music.coverRGB565 = rgb565
+                music.coverHD = hd
                 music.coverTrackID = music.trackID
                 coverNextChunk = 0
+                hdNextChunk = 0
+                hdSentContentID = 0
+                lastCoverSentAt = -10
+                lastHDSentAt = -10
+                musicDirty = true
             }
+            let hdDesc = hd.map { "\($0.width)x\($0.height)/\($0.jpeg.count)B" } ?? "none"
+            onLog?(String(format: "[META] coverRx=%d ftID=%u tid=0x%08X active=%d hd=%@", coverRxCount, transferID, music.trackID, music.active ? 1 : 0, hdDesc))
         }
     }
 
@@ -162,9 +268,10 @@ final class Os39MetadataBridge: @unchecked Sendable {
                 out.append(Self.encodeHeader(kind: .clearAll, seq: 0, flags: 0, payload: Data()))
                 return out
             }
-            if !capsSent && (nav.active || music.active) {
+            if (nav.active || music.active) && (!capsSent || (!peerSupportsHD && now - lastCapsSentAt >= Self.capsRetryInterval)) {
                 capsSent = true
-                out.append(Self.encodeHeader(kind: .caps, seq: 0, flags: 0x0007, payload: Data()))
+                lastCapsSentAt = now
+                out.append(Self.encodeHeader(kind: .caps, seq: 0, flags: Self.capsAll, payload: Data()))
             }
             if pendingClearNav {
                 pendingClearNav = false
@@ -181,6 +288,8 @@ final class Os39MetadataBridge: @unchecked Sendable {
                 pendingClearMusic = false
                 musicDirty = false
                 coverNextChunk = Self.coverChunkCount
+                hdNextChunk = 0
+                hdSentContentID = 0
                 lastSentCoverTrackID = 0
                 out.append(Self.encodeHeader(kind: .clearMusic, seq: 0, flags: 0, payload: Data()))
             } else if music.active && music.playState != .stopped {
@@ -191,16 +300,36 @@ final class Os39MetadataBridge: @unchecked Sendable {
                     if musicSeq == 0 { musicSeq = 1 }
                     out.append(Self.encodeMusic(music, seq: musicSeq))
                 }
-                if coverNextChunk < Self.coverChunkCount, let rgb565 = music.coverRGB565,
-                   music.coverTrackID == music.trackID {
-                    if coverNextChunk == 0 { lastSentCoverTrackID = music.trackID }
-                    let endIdx = min(coverNextChunk + 3, Self.coverChunkCount)
-                    for idx in coverNextChunk..<endIdx {
-                        coverSeq &+= 1
-                        if coverSeq == 0 { coverSeq = 1 }
-                        out.append(Self.encodeCoverChunk(rgb565, trackID: music.trackID, chunkIndex: idx, seq: coverSeq))
+                if let rgb565 = music.coverRGB565, music.coverTrackID == music.trackID {
+                    if coverNextChunk >= Self.coverChunkCount && now - lastCoverSentAt >= Self.coverRetransmitInterval {
+                        coverNextChunk = 0
                     }
-                    coverNextChunk = endIdx
+                    if coverNextChunk < Self.coverChunkCount {
+                        if coverNextChunk == 0 { lastSentCoverTrackID = music.trackID }
+                        let endIdx = min(coverNextChunk + 2, Self.coverChunkCount) // V126: 2 chunks / 200ms pacing
+                        for idx in coverNextChunk..<endIdx {
+                            coverSeq &+= 1
+                            if coverSeq == 0 { coverSeq = 1 }
+                            out.append(Self.encodeCoverChunk(rgb565, trackID: music.trackID, chunkIndex: idx, seq: coverSeq))
+                            coverChunksSent += 1
+                        }
+                        coverNextChunk = endIdx
+                        if coverNextChunk >= Self.coverChunkCount { lastCoverSentAt = now }
+                    } else if peerSupportsHD, let hd = music.coverHD,
+                              hdSentContentID != hd.contentID,
+                              hdNextChunk < hd.chunkCount,
+                              now - lastHDSentAt >= 0.045 {
+                        let endIdx = min(hdNextChunk + 2, hd.chunkCount) // V143: <= 2 HD chunks / 50ms
+                        for idx in hdNextChunk..<endIdx {
+                            coverSeq &+= 1
+                            if coverSeq == 0 { coverSeq = 1 }
+                            out.append(Self.encodeCoverHDChunk(hd, trackID: music.trackID, chunkIndex: idx, seq: coverSeq))
+                            coverChunksSent += 1
+                        }
+                        hdNextChunk = endIdx
+                        lastHDSentAt = now
+                        if hdNextChunk >= hd.chunkCount { hdSentContentID = hd.contentID }
+                    }
                 }
             }
             return out
@@ -370,7 +499,7 @@ final class Os39MetadataBridge: @unchecked Sendable {
                             music.artist = s
                             changed = true
                         }
-                    case (0, 20):
+                    case (0, 26):
                         if let tidByte = f.value.first {
                             msgArtworkID = tidByte
                         }
@@ -412,16 +541,39 @@ final class Os39MetadataBridge: @unchecked Sendable {
                     music.trackID = tid
                     music.artworkTransferID = nil
                     music.coverRGB565 = nil
+                    music.coverHD = nil
                     music.coverTrackID = 0
                     coverNextChunk = Self.coverChunkCount
+                    hdNextChunk = 0
+                    hdSentContentID = 0
+                    lastCoverSentAt = -10
+                    lastHDSentAt = -10
                     changed = true
                 }
-                if let msgArtworkID { music.artworkTransferID = msgArtworkID }
-                if let artID = music.artworkTransferID, let rgb565 = pendingArtworks[artID],
-                   music.coverTrackID != tid, lastSentCoverTrackID != tid {
+                if let msgArtworkID {
+                    if music.artworkTransferID != msgArtworkID {
+                        music.coverRGB565 = nil
+                        music.coverHD = nil
+                        music.coverTrackID = 0
+                        coverNextChunk = Self.coverChunkCount
+                        hdNextChunk = 0
+                        hdSentContentID = 0
+                    }
+                    music.artworkTransferID = msgArtworkID
+                    onLog?(String(format: "[META] 0x5001 (0,26) ftID=%u tid=0x%08X", msgArtworkID, tid))
+                }
+                let resolvedArtID = music.artworkTransferID
+                if let artID = resolvedArtID, let rgb565 = pendingArtworks.removeValue(forKey: artID) {
+                    music.artworkTransferID = artID
                     music.coverRGB565 = rgb565
+                    music.coverHD = pendingArtworksHD.removeValue(forKey: artID)
                     music.coverTrackID = tid
                     coverNextChunk = 0
+                    hdNextChunk = 0
+                    hdSentContentID = 0
+                    lastCoverSentAt = -10
+                    lastHDSentAt = -10
+                    changed = true
                 }
                 if !music.active { music.active = true; changed = true }
                 if changed {
@@ -523,6 +675,59 @@ final class Os39MetadataBridge: @unchecked Sendable {
         return encodeHeader(kind: .cover, seq: seq, flags: 0, payload: payload)
     }
 
+    static func encodeCoverHDChunk(_ hd: CoverHD, trackID: UInt32, chunkIndex: Int, seq: UInt16) -> Data {
+        let offset = chunkIndex * coverHDChunkBytes
+        let end = min(offset + coverHDChunkBytes, hd.jpeg.count)
+        let slice = hd.jpeg[offset..<end]
+        var payload = Data(capacity: 20 + slice.count)
+        putLE32(&payload, trackID)
+        putLE32(&payload, hd.contentID)
+        putLE16(&payload, UInt16(hd.jpeg.count))
+        putLE16(&payload, UInt16(hd.width))
+        putLE16(&payload, UInt16(hd.height))
+        payload.append(UInt8(chunkIndex))
+        payload.append(UInt8(hd.chunkCount))
+        putLE32(&payload, hd.crc32)
+        payload.append(slice)
+        return encodeHeader(kind: .coverHD, seq: seq, flags: 0, payload: payload)
+    }
+
+    /// Encodes raw artwork into square 256x256 (or 192x192) baseline JPEG <= 24 KiB without baked corners/vignette.
+    static func renderCoverHDJpeg(from imageData: Data) -> CoverHD? {
+        guard let uiImage = UIImage(data: imageData), let cgImage = uiImage.cgImage else { return nil }
+        let tiers: [(Int, [CGFloat])] = [
+            (256, [0.85, 0.75, 0.65]),
+            (192, [0.80, 0.68, 0.55])
+        ]
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        for (dim, qualities) in tiers {
+            guard let ctx = CGContext(data: nil, width: dim, height: dim, bitsPerComponent: 8, bytesPerRow: dim * 4, space: cs, bitmapInfo: bitmapInfo) else { continue }
+            ctx.setFillColor(red: 14.0 / 255.0, green: 21.0 / 255.0, blue: 30.0 / 255.0, alpha: 1.0)
+            ctx.fill(CGRect(x: 0, y: 0, width: dim, height: dim))
+            ctx.interpolationQuality = .high
+            let srcW = CGFloat(cgImage.width)
+            let srcH = CGFloat(cgImage.height)
+            let scale = max(CGFloat(dim) / max(srcW, 1), CGFloat(dim) / max(srcH, 1))
+            let drawW = srcW * scale
+            let drawH = srcH * scale
+            ctx.draw(cgImage, in: CGRect(x: (CGFloat(dim) - drawW) * 0.5, y: (CGFloat(dim) - drawH) * 0.5, width: drawW, height: drawH))
+            guard let scaledCG = ctx.makeImage() else { continue }
+            let scaledUI = UIImage(cgImage: scaledCG)
+            for q in qualities {
+                if let jpg = scaledUI.jpegData(compressionQuality: q),
+                   jpg.count >= 2, jpg.count <= coverHDMaxBytes,
+                   jpg[0] == 0xFF, jpg[1] == 0xD8 {
+                    let chunks = (jpg.count + coverHDChunkBytes - 1) / coverHDChunkBytes
+                    if chunks >= 1 && chunks <= coverHDMaxChunks {
+                        return CoverHD(jpeg: jpg, width: dim, height: dim, contentID: fnv1a32Data(jpg), crc32: ieeeCRC32(jpg), chunkCount: chunks)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
     /// Downscales arbitrary JPEG/PNG artwork to 51x51 RGB565 LE with 7px rounded corners over #0E151E.
     static func renderCoverRGB565(from imageData: Data) -> Data? {
         guard let uiImage = UIImage(data: imageData), let cgImage = uiImage.cgImage else { return nil }
@@ -605,5 +810,26 @@ final class Os39MetadataBridge: @unchecked Sendable {
             h = h &* 16777619
         }
         return h == 0 ? 1 : h
+    }
+
+    private static func fnv1a32Data(_ d: Data) -> UInt32 {
+        var h: UInt32 = 2166136261
+        for b in d {
+            h ^= UInt32(b)
+            h = h &* 16777619
+        }
+        return h == 0 ? 1 : h
+    }
+
+    static func ieeeCRC32(_ d: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFF_FFFF
+        for b in d {
+            crc ^= UInt32(b)
+            for _ in 0..<8 {
+                let mask = UInt32(bitPattern: -Int32(crc & 1))
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+            }
+        }
+        return ~crc
     }
 }

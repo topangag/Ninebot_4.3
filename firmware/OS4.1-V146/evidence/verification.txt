@@ -1,0 +1,9 @@
+PASS candidate/ROMFS hashes, partition report, 36 boot JPEGs and four gear assets
+PASS 224 gear combinations, boot timeline, isolated stall, sustained load, cap
+gear=7 widget=7 visible=1 alpha=255 asset=246
+gear=7 widget=36 visible=1 alpha=255 asset=247
+gear=9 widget=7 visible=1 alpha=255 asset=252
+gear=9 widget=36 visible=1 alpha=255 asset=253
+V145 MiOS to empty A: ERROR
+V146 MiOS to empty A: ACK
+PASS 24 empty, replacement and failure cases across A/B/C

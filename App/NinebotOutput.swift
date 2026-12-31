@@ -139,6 +139,7 @@ final class NinebotOutput {
             voltageOutput?.close()
             voltageOutput = nil
             voltageSentAt = -1
+            Os39MetadataBridge.shared.resetPeerCaps()
             control = nil
             pendingJPEGHeartbeats.removeAll()
             lastReply = nil
@@ -310,14 +311,23 @@ final class NinebotOutput {
                         }
                     }
                 }
+                if let output = voltageOutput {
+                    for _ in 0..<4 {
+                        guard let ack = try? output.receive(toleratingRoutingErrors: true) else { break }
+                        Os39MetadataBridge.shared.receiveInstrumentPacket(ack)
+                    }
+                }
                 if now >= nextMetadataFlush,
                    let lastReply, now - lastReply < Self.jpegReplyTimeout,
                    !boundIP.isEmpty {
-                    nextMetadataFlush = now + 0.2
                     let metaPackets = Os39MetadataBridge.shared.drainPackets(at: now)
+                    nextMetadataFlush = now + (Os39MetadataBridge.shared.hasPendingHDChunks ? 0.05 : 0.2)
                     if !metaPackets.isEmpty {
                         if voltageOutput == nil {
                             voltageOutput = try? NinebotUDPSocket(localIP: boundIP, localPort: 0, remoteIP: targetIP, remotePort: 16871)
+                            if voltageOutput != nil {
+                                Os39MetadataBridge.shared.requestCoverRetransmit()
+                            }
                         }
                         if let output = voltageOutput {
                             for pkt in metaPackets {
@@ -326,6 +336,7 @@ final class NinebotOutput {
                                 } catch {
                                     output.close()
                                     voltageOutput = nil
+                                    Os39MetadataBridge.shared.resetPeerCaps()
                                     break
                                 }
                             }

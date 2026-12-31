@@ -20,6 +20,9 @@ final class InstrumentVideoCanvas {
     private var transferSession: VTPixelTransferSession?
     private var scaledBuffer: CVPixelBuffer?
     private var scaledSize: (Int, Int) = (0, 0)
+    private var adaptiveQuality: Double = 0.65
+    private var lastTargetQuality: Double = -1
+    private var lastMaxBytes: Int = -1
 
     deinit {
         if let transferSession { VTPixelTransferSessionInvalidate(transferSession) }
@@ -61,26 +64,40 @@ final class InstrumentVideoCanvas {
         // At >= 45 FPS keep frames <= 16 KB (~11 UDP packets -> < 8 Mbps at 60 FPS); >= 30 FPS <= 22 KB.
         let fps = config.targetFPS(for: mode)
         let maxBytes = fps >= 45 ? 16_000 : (fps >= 30 ? 22_000 : 44_000)
+        if quality != lastTargetQuality || maxBytes != lastMaxBytes {
+            lastTargetQuality = quality
+            lastMaxBytes = maxBytes
+            let initialCap = maxBytes <= 16_000 ? 0.65 : (maxBytes <= 22_000 ? 0.75 : 1.0)
+            adaptiveQuality = min(quality, initialCap)
+        }
+        let startQ = min(quality, adaptiveQuality)
 
         let data: Data?
         if config.clampedTopInset == 0 && !config.avoidRightHUDInCarPlay,
            let fast = fastHardwareScaleJPEG(carPlayImage, width: Int(bounds.width), height: Int(bounds.height),
-                                            quality: quality, maxBytes: maxBytes) {
+                                            quality: startQ, targetQuality: quality, maxBytes: maxBytes) {
             data = fast
         } else {
             let outputImage = fittedCarPlayCanvas(carPlayImage, in: bounds, config: config)
             var encoded = compositor.jpegRepresentation(
                 of: outputImage,
                 colorSpace: Self.rgbColorSpace,
-                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]
+                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: startQ]
             )
-            if let d = encoded, d.count > maxBytes {
-                let lowerQ = min(max(0.45, quality - 0.20), 0.62)
-                encoded = compositor.jpegRepresentation(
-                    of: outputImage,
-                    colorSpace: Self.rgbColorSpace,
-                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: lowerQ]
-                ) ?? d
+            if let d = encoded {
+                if d.count > maxBytes {
+                    let step = d.count > maxBytes + 6_000 ? 0.12 : 0.06
+                    adaptiveQuality = max(0.45, startQ - step)
+                    if d.count > maxBytes + 4_000 || d.count > 44_000 {
+                        encoded = compositor.jpegRepresentation(
+                            of: outputImage,
+                            colorSpace: Self.rgbColorSpace,
+                            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: adaptiveQuality]
+                        ) ?? d
+                    }
+                } else if d.count < Int(Double(maxBytes) * 0.72), adaptiveQuality < quality {
+                    adaptiveQuality = min(quality, adaptiveQuality + 0.02)
+                }
             }
             data = encoded
         }
@@ -92,7 +109,7 @@ final class InstrumentVideoCanvas {
     /// Background/lock-screen safe 2D scale via VTPixelTransferSession + direct CGImageDestination JPEG.
     /// Avoids slow CPU CIContext graph evaluation and enforces stock 1945 RTP buffer size ceiling.
     private func fastHardwareScaleJPEG(_ src: CVPixelBuffer, width: Int, height: Int,
-                                       quality: Double, maxBytes: Int) -> Data? {
+                                       quality: Double, targetQuality: Double, maxBytes: Int) -> Data? {
         guard width > 0, height > 0 else { return nil }
         if transferSession == nil {
             var session: VTPixelTransferSession?
@@ -158,10 +175,29 @@ final class InstrumentVideoCanvas {
         }
 
         guard let first = encodeJPEG(quality) else { return nil }
-        if first.count <= maxBytes { return first }
-        let reducedQ = min(max(0.45, quality - 0.18), 0.62)
-        if let second = encodeJPEG(reducedQ), second.count <= 44_000 { return second }
-        return encodeJPEG(0.48) ?? first
+        if first.count <= maxBytes {
+            if first.count < Int(Double(maxBytes) * 0.72), adaptiveQuality < targetQuality {
+                adaptiveQuality = min(targetQuality, adaptiveQuality + 0.02)
+            }
+            return first
+        }
+        let step = first.count > maxBytes + 6_000 ? 0.12 : 0.06
+        let nextQ = max(0.45, quality - step)
+        adaptiveQuality = nextQ
+        if first.count <= maxBytes + 4_000 && first.count <= 44_000 {
+            return first
+        }
+        if let second = encodeJPEG(nextQ) {
+            if second.count <= maxBytes + 4_000 && second.count <= 44_000 {
+                return second
+            }
+            adaptiveQuality = 0.45
+            if let third = encodeJPEG(0.45), third.count <= 44_000 {
+                return third
+            }
+            return second.count <= 44_000 ? second : first
+        }
+        return first
     }
 
     #if canImport(UIKit)

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import UIKit
 import AVFoundation
 import Compression
@@ -665,7 +666,7 @@ enum CustomThemeEngine {
 
     // MARK: - TCP 16870 N3TP Client
 
-    private static func connectTCP(host: String, port: UInt16, timeoutSec: Int = 8) throws -> Int32 {
+    private static func connectTCP(host: String, port: UInt16, connectTimeoutSec: Int = 3, ioTimeoutSec: Int = 8) throws -> Int32 {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw ThemeError.network("创建 Socket 失败") }
         var noSignal: Int32 = 1
@@ -673,9 +674,11 @@ enum CustomThemeEngine {
             close(fd)
             throw ThemeError.network("无法设置连接保护")
         }
-        var tv = timeval(tv_sec: timeoutSec, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        // Keep local-only instrument TCP traffic on Wi-Fi (en0) even when cellular is the default route.
+        var wifi = if_nametoindex("en0")
+        if wifi != 0 {
+            _ = setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &wifi, socklen_t(MemoryLayout<UInt32>.size))
+        }
 
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -684,15 +687,42 @@ enum CustomThemeEngine {
         guard inet_pton(AF_INET, host, &addr.sin_addr) == 1 else {
             close(fd); throw ThemeError.network("无效的仪表 IP: \(host)")
         }
+
+        // BSD SO_RCVTIMEO/SO_SNDTIMEO do NOT shorten connect() on iOS (defaults to ~75s).
+        // Use O_NONBLOCK + poll() so unreachable hosts fail promptly within connectTimeoutSec.
+        let origFlags = fcntl(fd, F_GETFL, 0)
+        guard origFlags >= 0, fcntl(fd, F_SETFL, origFlags | O_NONBLOCK) == 0 else {
+            close(fd); throw ThemeError.network("无法配置非阻塞连接")
+        }
         let rc = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
         if rc != 0 {
-            close(fd)
-            throw ThemeError.network("无法连接车机 \(host):\(port)，请确认已连上仪表 Wi-Fi")
+            if errno != EINPROGRESS {
+                let code = errno
+                close(fd)
+                throw ThemeError.network("无法连接车机 \(host):\(port)（错误 \(code)），请确认已连上仪表 Wi-Fi")
+            }
+            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            let prc = poll(&pfd, 1, Int32(max(1, connectTimeoutSec) * 1000))
+            if prc <= 0 {
+                close(fd)
+                throw ThemeError.network("连接车机 \(host):\(port) 超时（\(connectTimeoutSec)s）")
+            }
+            var soErr: Int32 = 0
+            var soLen = socklen_t(MemoryLayout<Int32>.size)
+            if getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen) != 0 || soErr != 0 {
+                close(fd)
+                throw ThemeError.network("无法连接车机 \(host):\(port)（错误 \(soErr)）")
+            }
         }
+        _ = fcntl(fd, F_SETFL, origFlags)
+
+        var tv = timeval(tv_sec: ioTimeoutSec, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         return fd
     }
 
@@ -789,17 +819,25 @@ enum CustomThemeEngine {
         return result
     }
 
-    static func readDashboardLog(host: String) throws -> (URL, Int) {
+    static func readDashboardLog(
+        host: String,
+        shouldCancel: (() -> Bool)? = nil,
+        progress: ((String) -> Void)? = nil
+    ) throws -> (URL, Int) {
         guard instrumentTransfer.wait(timeout: .now()) == .success else { throw ThemeError.network("仪表传输中") }
         defer { instrumentTransfer.signal() }
-        let fd = try connectTCP(host: host, port: tcpPort)
+        if shouldCancel?() == true { throw ThemeError.network("已取消读取") }
+        progress?("正在连接 \(host):\(tcpPort)…")
+        let fd = try connectTCP(host: host, port: tcpPort, connectTimeoutSec: 3, ioTimeoutSec: 8)
         defer { close(fd) }
         var csv = "uptime_ms,speed_01kmh,soc_pct,power_w,page,wallpaper,cp_state,radar_left,radar_right,pwm_pct,tcs,write_errors\n"
         var rows = 0
         for file in 0...1 {
             var offset = 0
             var length: Int?
+            var pageIdx = 0
             repeat {
+                if shouldCancel?() == true { throw ThemeError.network("已取消读取") }
                 let result = try sendAndExpectAck(fd, cmd: .logPage, p0: UInt32(file), p1: UInt32(offset))
                 let count = Int(result.0), total = Int(result.1)
                 guard total <= 1048576, total % 32 == 0, total >= offset,
@@ -823,6 +861,11 @@ enum CustomThemeEngine {
                     rows += 1
                 }
                 offset += count
+                pageIdx += 1
+                if pageIdx == 1 || pageIdx % 8 == 0 || offset >= total {
+                    let pct = total > 0 ? min(100, offset * 100 / total) : 100
+                    progress?("正在读取 \(host) · 文件 \(file + 1)/2：\(offset / 1024)/\(max(1, total / 1024)) KB (\(pct)%)")
+                }
             } while offset < (length ?? 0)
         }
         guard rows > 0 else { throw ThemeError.network("没有可读取的记录") }

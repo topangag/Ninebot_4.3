@@ -36,6 +36,8 @@ final class SameDeviceProbe {
     private var session: UInt8 = 1
     private var fileTransferSession: UInt8?
     private var ftBuffers: [UInt8: Data] = [:]
+    private var ftSizes: [UInt8: Int] = [:]
+    private var ftVersion: UInt8 = 0
     private var identity: AccessoryIdentity?
     private var configuration: ReceiverConfiguration?
     private var messageBytes = Data()
@@ -51,7 +53,7 @@ final class SameDeviceProbe {
         self.expectsLocalControl = expectsLocalControl
         recording = configuration.ninebotAddress == nil ? MetadataLog.shared.run : nil
         forwardingToVehicle = configuration.ninebotAddress != nil
-        if forwardingToVehicle { Os39MetadataBridge.shared.reset() }
+        if forwardingToVehicle { Os39MetadataBridge.shared.onLog = onLog; Os39MetadataBridge.shared.reset() }
         if recording != nil { MetadataLog.shared.event("session_start") }
         let run = generation
         transport.onData = { [weak self] data in self?.receive(data) }
@@ -64,7 +66,7 @@ final class SameDeviceProbe {
                 guard let self, self.active, self.generation == run else { return }
                 do {
                     let syn = IAP2Packet(control: 0x80, sequence: self.sequence, acknowledgement: 0, session: 0,
-                        payload: Data([1, 5, 8, 0, 7, 0xd0, 0, 0xfa, 3, 3, 1, 0, 1, 2, 1, 1]))
+                        payload: Data([1, 5, 8, 0, 7, 0xd0, 0, 0xfa, 3, 3, 1, 0, 1, 2, 1, 2]))
                     try self.transport.send(syn.encoded())
                 } catch { self.finish(CWL("本机传输写入失败：{1}", [String(describing: error.localizedDescription)])) }
             }
@@ -83,7 +85,7 @@ final class SameDeviceProbe {
         if forwardingToVehicle { Os39MetadataBridge.shared.reset() }
         recording = nil; forwardingToVehicle = false; subscribed = false
         active = false; generation = UUID(); transport.stop(); transport.onData = nil; parser = IAP2Parser()
-        identity = nil; configuration = nil; messageBytes = Data(); ftBuffers.removeAll(); sequence = 0x10; acknowledgement = 0
+        identity = nil; configuration = nil; messageBytes = Data(); ftBuffers.removeAll(); ftSizes.removeAll(); ftVersion = 0; sequence = 0x10; acknowledgement = 0
         session = 1; fileTransferSession = nil; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlConnected = false
     }
     func didConnectControl() {
@@ -122,43 +124,44 @@ final class SameDeviceProbe {
         guard payload.count >= 2 else { return }
         let ftID = payload[payload.startIndex]
         let ftType = payload[payload.startIndex + 1]
-        switch ftType {
-        case 0x04: // SETUP
-            guard payload.count >= 10 else { try sendFileTransfer(Data([ftID, 0x02])); return } // CANCEL
-            var size: UInt64 = 0
-            for i in 0..<8 { size = (size << 8) | UInt64(payload[payload.startIndex + 2 + i]) }
-            if size > 0 && size <= 524_288 {
-                if ftBuffers.count >= 4 { ftBuffers.removeAll() }
-                ftBuffers[ftID] = Data(capacity: Int(size))
-                try sendFileTransfer(Data([ftID, 0x01])) // START (0x01 per iAP2 spec)
-            } else {
-                try sendFileTransfer(Data([ftID, 0x02])) // CANCEL (0x02 per iAP2 spec)
-            }
-        case 0x02, 0x03, 0x06: // CANCEL / PAUSE / FAILURE
+        func discard() {
             ftBuffers.removeValue(forKey: ftID)
-        default:
-            if (ftType & 0x0F) == 0 { // DATA (0x00), FIRST (0x80), LAST (0x40), FIRST_AND_LAST (0xC0)
-                if (ftType & 0x80) != 0 && ftBuffers[ftID] == nil {
-                    ftBuffers[ftID] = Data()
-                }
-                if var buf = ftBuffers[ftID] {
-                    let chunk = payload.dropFirst(2)
-                    if buf.count + chunk.count <= 524_288 {
-                        buf.append(contentsOf: chunk)
-                        ftBuffers[ftID] = buf
-                    } else {
-                        ftBuffers.removeValue(forKey: ftID)
-                        try sendFileTransfer(Data([ftID, 0x02])) // CANCEL oversized
-                        return
-                    }
-                }
-                if (ftType & 0x40) != 0 { // LAST
-                    try sendFileTransfer(Data([ftID, 0x05])) // SUCCESS (0x05 per iAP2 spec)
-                    if let completed = ftBuffers.removeValue(forKey: ftID), forwardingToVehicle {
-                        Os39MetadataBridge.shared.receiveArtwork(completed, transferID: ftID)
-                    }
-                }
+            ftSizes.removeValue(forKey: ftID)
+        }
+        func cancel() throws {
+            discard()
+            try sendFileTransfer(Data([ftID, 2]))
+        }
+        switch ftType & 0x0f {
+        case 4:
+            discard()
+            guard payload.count >= 10, ftBuffers.count < 4 else { return try cancel() }
+            if ftVersion >= 2 {
+                guard payload.count >= 12, payload[payload.startIndex+10] == 0,
+                      payload[payload.startIndex+11] == 2 else { return try cancel() }
             }
+            let size = payload.dropFirst(2).prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+            guard size <= 4 * 1024 * 1024 else { return try cancel() }
+            try sendFileTransfer(Data([ftID, 1]))
+            if size == 0 { return try sendFileTransfer(Data([ftID, 5])) }
+            ftSizes[ftID] = Int(size)
+            ftBuffers[ftID] = Data(capacity: Int(size))
+            onLog?("[FT] artwork setup id=\(ftID) bytes=\(size)")
+        case 2, 6:
+            discard()
+        case 0:
+            guard let size = ftSizes[ftID], let count = ftBuffers[ftID]?.count else { return }
+            guard payload.count - 2 <= size - count else { return try cancel() }
+            ftBuffers[ftID]?.append(contentsOf: payload.dropFirst(2))
+            guard ftType & 0x40 != 0 else { return }
+            guard let data = ftBuffers[ftID], data.count == size else { return try cancel() }
+            discard()
+            try sendFileTransfer(Data([ftID, 5]))
+            if forwardingToVehicle {
+                onLog?("[FT] artwork complete id=\(ftID) bytes=\(size)")
+                Os39MetadataBridge.shared.receiveArtwork(data, transferID: ftID)
+            }
+        default: break
         }
     }
     private func receive(_ data: Data) {
@@ -179,7 +182,11 @@ final class SameDeviceProbe {
                             let sid = packet.payload[packet.payload.startIndex + off]
                             let stype = packet.payload[packet.payload.startIndex + off + 1]
                             if stype == 0 { session = sid }
-                            else if stype == 1 { fileTransferSession = sid }
+                            else if stype == 1 {
+                                fileTransferSession = sid
+                                ftVersion = packet.payload[packet.payload.startIndex + off + 2]
+                                onLog?("[FT] negotiated v\(ftVersion)")
+                            }
                             off += 3
                         }
                         linked = true; try ack(); stage(CWL("本机 iAP2 链路已连接，正在等待配件认证"))

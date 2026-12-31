@@ -1,0 +1,8 @@
+{
+  "version": "V146",
+  "source_dir": "os3_v146",
+  "build_dir": "build\\asuka-os3-v146-host",
+  "passed": 80,
+  "total": 80,
+  "failed": []
+}

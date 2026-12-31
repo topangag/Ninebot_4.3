@@ -4,7 +4,7 @@ import CoreGraphics
 import CoreBluetooth
 #endif
 
-/// Target model aligned 1:1 with `C:\Users\张铭宇\Desktop\Code\RADAR\include\ld2451.h`.
+/// Target model aligned 1:1 with `RADAR/include/ld2451.h`.
 struct RadarLD2451Target: Equatable {
     /// Continuous bearing in degrees: 0° = straight rear, -90° = left, +90° = right, ±180° = front.
     var angleDeg: Double

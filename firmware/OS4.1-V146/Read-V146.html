@@ -1,0 +1,33 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V146 实车复测</title>
+<style>body{margin:40px auto;padding:0 5%;max-width:1040px;color:#deebfc;background:#101721;font:16px/1.75 system-ui}h1{letter-spacing:-1px}h2,b{color:#62e4c4}section{padding:20px;background:#1a2534;border-radius:16px;margin:18px 0}img{width:49%;border-radius:10px}input{max-width:100%}pre{white-space:pre-wrap;max-height:520px;overflow:auto}a{color:#91c6ff}</style>
+<h1>Asuka OS4.1 · V146</h1>
+<p>九号 4.3 英寸仪表　/　停车复测候选　/　尚未实车放行</p>
+<section><b>QEMU 实际显示层截图</b><p>左侧为驻坡信号，右侧为倒车。模拟信号无法证明真实车辆会上报相同的值。</p>
+<img src="evidence/146-H.png" alt="H 驻坡"> <img src="evidence/146-R.png" alt="R 倒车">
+<details><summary>查看 MiOS 开机和主页</summary><img src="evidence/146-boot.png" alt="开机"> <img src="evidence/146-home.png" alt="主页"></details></section>
+<section><b>一次停车复测</b>
+<ol><li>先选 MiOS，完全下电再启动。录像确认从车身动画进入主页。</li><li>关闭投屏，保持 Wi-Fi 连接。用手机向空槽位导入壁纸，确认显示后再覆盖一次，切回 MiOS。</li><li>主页停留 40 秒，依次切换音乐、主页、设置、主页，重复三轮。每页停留 3 秒。</li><li>在安全条件下核对 P、R 和已确认触发的坡道驻车 H，解除时应恢复行驶档。车辆需独立固定，不能靠图标判断车辆已停稳。</li><li>检查官方九号 App 发现、配对认证、重连、车况、指令回执、无钥匙及与配套 App 共存。最后再停留主页 35 秒，导出仪表 CSV。</li></ol>
+出错时记录步骤、时间、档位、壁纸槽号、手机提示和录像。异常黑屏、失控或官方功能异常时停止测试。</section>
+<section><b>读取仪表 CSV</b><p>仅在本机处理。请使用本次导出的文件。保留各条原始时间，混合历史日志时请对照版本标记和开机时间，未标版本的行不能单独证明属于 V146。</p>
+<input type="file" id="f" accept=".csv"><pre id="out">等待读取</pre></section>
+<script>
+const decode=t=>{
+ const lines=t.trim().split(/\r?\n/);if(!lines.shift().includes('uptime_ms,'))throw Error('需要 Asuka LOG2 CSV');
+ let list=[],mark=false;
+ for(const line of lines){
+ const r=line.split(',').map(Number);if(r.length!==12||r.some(x=>!Number.isFinite(x)))continue;
+ const [ms,a,b,c,p,w,u,v,x,y,z,h]=r;let s='';
+ if([187,188,211,186].includes(p)&&w===146)mark=true;
+ if(p===187)s='版本 V'+w+'　刷新 '+a+'　同步超时 '+b;
+ if(p===254)s='启动路径 '+(['内置或未播放','主题直解','主题缓存','回退内置','主题失败退出'][w]||w)+'　已绑定 '+v+'/'+u+'　等待 '+c;
+ if(p===186&&w===146)s=a?'导入或服务错误 '+a+'　详情 '+b+'　进度 '+c+'　槽编号 '+u:'接收缓冲分配失败　空闲 '+b+' B　最大连续 '+c+' B';
+ if(p===211)s='V'+w+' 切页 '+(u&15)+' → '+(u>>4)+'　首次刷新 '+((a>>>16)||'待定')+' ms　原因码 '+(z&255);
+ if(p===222&&a>0)s='动态主页累计 '+a+' ms　换帧 '+c+'　观测 '+(1000*c/a).toFixed(1)+' 次/秒　配置 '+w;
+ if(p===208&&[6,7,9].includes(a>>>24))s='MiOS 档位 '+({6:'P',7:'R',9:'H'})[a>>>24];
+ if(s)list.push(ms+' ms　'+s);
+ }
+ return (mark?'检测到 V146 标记':'未检测到 V146 标记')+'。以下按文件顺序列出，含历史数据。\n'+list.join('\n')
+};
+document.querySelector('#f').onchange=async e=>{const o=document.querySelector('#out');try{o.textContent=decode(await e.target.files[0].text())}catch(err){o.textContent=String(err)}}
+</script></html>

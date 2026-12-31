@@ -1,0 +1,134 @@
+{
+  "name": "Asuka OS4.1 V146 Safe-Slot (mode=4, p2=0) (Boot Animation + Isolated /data/asuka/asuka_os26.rfs + Pre-Commit Fail-Safe)",
+  "vehicle_release": false,
+  "safe_slot_candidate": {
+    "path": "build\\asuka-os3-v146\\Asuka-OS4-OS41-V146-SAFE-SLOT.bin",
+    "partition_count": 2,
+    "partitions": [
+      {
+        "index": 0,
+        "name": "RAW TFT",
+        "target_path": "",
+        "size": 3594240,
+        "md5": "89777bc7204915acd167e1b522c7c589",
+        "sha256": "75995ea7f81347bf8db6edbc3d3ff1b8e4b65194f40b3148e6e718bea104e4d6"
+      },
+      {
+        "index": 1,
+        "name": "RAW TFATFS",
+        "target_path": "/data/asuka/asuka_os26.rfs",
+        "size": 1293440,
+        "md5": "f7ec832ec06bf771af64c5cd9a5d8406",
+        "sha256": "9821ba23fdcc3926408f206934c2bad24de8c9a477fc793cd153cfd8f597c222"
+      }
+    ],
+    "checksums": {
+      "size": 4887944,
+      "packets_128b": 38188,
+      "iap_crc_u32": 3671701795,
+      "iap_crc_hex": "0xdad9b923",
+      "app_check_code": 5578925,
+      "md5": "c8ae91ce48360dc6997cb817f7669368",
+      "sha256": "e4cbfeaa5a76195f328f8c56d0c0d9f942769b0ab4f1541363de3201a6b4f4b7"
+    },
+    "module_bytes": 140864,
+    "remaining_bytes": 28736,
+    "asuka_asset_files": 439,
+    "touches_stock_default_rfs": false,
+    "touches_ble": false,
+    "touches_fonts": false,
+    "touches_bootloader": false,
+    "dead_text_capacity_bytes": 169600,
+    "dead_bss_used_bytes": 2036,
+    "dead_bss_remaining_bytes": 2060,
+    "dead_bss_capacity_bytes": 4096
+  },
+  "qemu_build": {
+    "path": "build\\asuka-os3-v146\\simulator\\Asuka-OS4-OS41-V146-QEMU.sim",
+    "partition_count": 2,
+    "partitions": [
+      {
+        "index": 0,
+        "name": "RAW TFT",
+        "target_path": "",
+        "size": 3594240,
+        "md5": "1378dcd3ce0cfecd83e1cdb0f1cd9e29",
+        "sha256": "3d2bc33c5c26c1f3a9a9f960635a4a7e2e241c51c7c2c11a9ae9ab26fc64e8ee"
+      },
+      {
+        "index": 1,
+        "name": "RAW TFATFS",
+        "target_path": "/data/asuka/asuka_os26.rfs",
+        "size": 1293440,
+        "md5": "f7ec832ec06bf771af64c5cd9a5d8406",
+        "sha256": "9821ba23fdcc3926408f206934c2bad24de8c9a477fc793cd153cfd8f597c222"
+      }
+    ],
+    "checksums": {
+      "size": 4887944,
+      "packets_128b": 38188,
+      "iap_crc_u32": 3671630346,
+      "iap_crc_hex": "0xdad8a20a",
+      "app_check_code": 6793558,
+      "md5": "10474c5e9f22072bf34a5613e9708508",
+      "sha256": "0e062fd247ef91304c435c39ad0525c133c86dd55fcbebc1e1dbd7d2811a6eb8"
+    },
+    "module_bytes": 136172,
+    "remaining_bytes": 33428,
+    "asuka_asset_files": 439,
+    "dead_text_capacity_bytes": 169600,
+    "dead_bss_used_bytes": 2108,
+    "dead_bss_remaining_bytes": 1988,
+    "dead_bss_capacity_bytes": 4096
+  },
+  "stock_1945_os_only_restore": {
+    "path": "build\\asuka-os3-v146\\Stock-1945-OS-Only-Restore.bin",
+    "partition_count": 1,
+    "partitions": [
+      {
+        "index": 0,
+        "name": "RAW TFT",
+        "target_path": "",
+        "size": 3594240,
+        "md5": "8112ebec7d3aba656878a55a3272b475",
+        "sha256": "94cd65df1e02a688cae7559438f77e43429fc513d4264bbb60120f8dce7d86e2"
+      }
+    ],
+    "checksums": {
+      "size": 3594376,
+      "packets_128b": 28082,
+      "iap_crc_u32": 3836910515,
+      "iap_crc_hex": "0xe4b29bb3",
+      "app_check_code": 2969315,
+      "md5": "161b9a3b4b9735a620b7535acee1da3b",
+      "sha256": "9326e4847b672955c02b48f5ff0b3337b12bdc966432e752cb2fb58e3e5e7bb1"
+    },
+    "touches_stock_default_rfs": false,
+    "touches_ble": false,
+    "touches_fonts": false,
+    "touches_bootloader": false
+  },
+  "stock_1945_full_restore": {
+    "size": 18769704,
+    "packets_128b": 146639,
+    "iap_crc_u32": 1902004666,
+    "iap_crc_hex": "0x715e49ba",
+    "app_check_code": 25659046,
+    "md5": "3264bb9d1c583151cf2a2b9ff02387a8",
+    "sha256": "fe6eb7b3701ca94864e8cd60a175c525852d3e134dd36d4b2b824d45a9c81d23"
+  },
+  "v146_config": {
+    "out_subdir": "asuka-os3-v146",
+    "V139_DECOR_BONUS_MODE": 4,
+    "V139_P2_OPT": 0,
+    "HD_COVER": 1,
+    "SLIDE_320K_FIX": 1,
+    "MEM_EXPAND_BG_RTP_FIX": 1,
+    "CMA_THRASH_FIX": 1,
+    "IRQ_GATE": 1,
+    "DIAG": 1,
+    "STATUS": 1,
+    "HOME": 1,
+    "PACE": 0
+  }
+}

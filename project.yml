@@ -17,8 +17,10 @@ targets:
           - "**/*.inc"
           - "**/*.txt"
       - path: Certificates/certificate.p7b
+        optional: true
         buildPhase: resources
       - path: Certificates/leaf.cer
+        optional: true
         buildPhase: resources
       - path: .local/private.x963
         optional: true

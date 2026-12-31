@@ -50,7 +50,7 @@ public enum AccessoryMessages {
         func select(_ id: UInt16) -> IAP2Parameter { IAP2Parameter(id: id, value: Data()) }
         return [
             IAP2Message(id: 0x5200, parameters: [IAP2Parameter(id: 0, value: Data([0,42])), select(1), select(2)]),
-            IAP2Message(id: 0x5000, parameters: [try group(0, [1,4,6,12,20].map(select)), try group(1, [0,1,7].map(select))])
+            IAP2Message(id: 0x5000, parameters: [try group(0, [1,4,6,12,26].map(select)), try group(1, [0,1,7].map(select))])
         ]
     }
     public static func startSession(address: String, port: UInt16, deviceID: String, wifi: WiFi? = nil) throws -> IAP2Message {

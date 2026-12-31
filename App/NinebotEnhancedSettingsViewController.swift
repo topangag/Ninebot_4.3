@@ -46,8 +46,8 @@ final class NinebotEnhancedSettingsViewController: UITableViewController {
         return "首次连接请从首页「车辆配对与认证」进入。按 P 键完成本机配对无需导入 JSON。此处仅用于单独的 V3 车主凭据。"
     }
 
-    private let sections = ["投屏与主题","雷达","头盔提示音","V3 车主认证（可选）"]
-    private let rows = [[(0,2),(3,1),(0,4)],[(4,0),(4,1)],[(1,1),(1,0)],[(6,0),(6,1),(6,2)]]
+    private let sections = ["投屏与主题", "V3 车主认证（可选）"]
+    private let rows = [[(0, 2), (3, 1), (0, 4)], [(6, 0), (6, 1), (6, 2)]]
     override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { sections[section] }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows[section].count }
@@ -66,9 +66,9 @@ final class NinebotEnhancedSettingsViewController: UITableViewController {
             }, for: .valueChanged)
             cell.accessoryView = sw
         case (0, 4):
-            cell.textLabel?.text = "自定义主题壁纸"
+            cell.textLabel?.text = "壁纸市场与自定义"
             cell.textLabel?.textColor = UIColor(red: 0, green: 229/255, blue: 1, alpha: 1)
-            cell.detailTextLabel?.text = ".nbtheme / 热加载"
+            cell.detailTextLabel?.text = "在线下载 / 导入"
             cell.accessoryType = .disclosureIndicator
             cell.selectionStyle = .default
         // Section 1: Spatial Helmet Audio (Audio-Only)
