@@ -12,17 +12,34 @@
 - **仪表固件**　[下载 OS4.1 V146 停车测试版](assets/Asuka-OS4-OS41-V146-SAFE-SLOT.bin) · [源码及验证结果](firmware/OS4.1-V146/) · [历史版本 OS 3.9.18](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)
 - **Android / 安卓版**：位于 [`android/`](android/) 目录，最新版 Release 标签为 `android-v0.1.8`（`.apk`）
 
-### Asuka OS4.1 V146 更新
+## 版本更新
 
-MiOS 增加绿色 H 驻坡提示，保留 R 倒车提示。修复首次导入空壁纸槽位失败的问题，调整启动动画内存管理、切页过渡和主页降频逻辑。主机回归 80/80 通过，QEMU 绑定 36/36 帧启动动画。实车帧率改善和驻坡信号仍待验证。
+### [Asuka OS 4.1 V146 · iOS 1.2.7（Build 74）](https://github.com/topangag/Ninebot_4.3/releases/tag/1.2.7) · 停车测试版
 
-### 历史更新（Asuka OS 3.9.18 + iOS 1.2.2，相对 OS 3.1 V1）
+**仪表固件 · V146**
+
+- **开机动画**　MiOS 逐帧释放解码内存。若持续解码失败，仪表会跳过动画，避免误播 Asuka 标志。
+- **壁纸导入**　修复从 MiOS 首次向空槽位导入自定义壁纸时可能失败的问题。
+- **档位提示**　MiOS 新增绿色 **H 驻坡**，倒车时优先显示橙色 **R 倒车**。
+- **切页与主页**　标准转场从 254 ms 缩短至 198 ms，快速转场从 174 ms 缩短至 144 ms。调整主页降频策略，减少偶发慢帧对后续动画的影响。
+
+**iPhone 应用 · 1.2.7**
+
+- **壁纸市场**　可以从市场下载壁纸，也可以导入本地 `.nbtheme` 文件，选择 A、B、C 中的目标槽位后推送到仪表。
+
+**验证进度**　[80 项主机测试全部通过](firmware/OS4.1-V146/v146_host.json)，QEMU 完成 36 帧开机动画绑定。实车切页响应、主页帧率、驻坡信号及官方九号 App 兼容性仍待确认。[查看验证记录和截图](firmware/OS4.1-V146/)
+
+<details>
+<summary>历史更新 · Asuka OS 3.9.18 与 iOS 1.2.2（相对 OS 3.1 V1）</summary>
+
 - **新增导航与音乐双卡片（含实时专辑封面）**：通过 UDP `16871`（`N3MD` v1）将 iPhone 实时导航指令与音乐信息推送至仪表星环主页；支持通过 iAP2 NowPlaying（参数 ID `20`）与 File Transfer Session 2 传输每首歌的 `51×51` 圆角 RGB565 专辑封面（`OS39_PKT_COVER`），采用**静态 BSS 缓冲零 CMA 占用**。
 - **低带宽省 Wi-Fi 传输策略**：同一首歌仅发送一次封面（分两批共 5.2 KB），屏蔽每秒播放进度重发，仅在切歌、播放/暂停状态变化、时长变化或拖拽进度（≥4 秒）时立即发送；采用 10 秒静音保活（仪表端 15 秒 TTL + 本地 1 Hz 推算进度），不挤占 CarPlay 视频流带宽。
 - **原生中文字体与左侧菜单观感优化**：导航路名、歌名与歌手名改用仪表原生 `MiSans_Demibold` FreeType 渲染并支持 `LV_LABEL_LONG_DOT` 省略号截断；柔和化左侧快捷菜单红色光晕范围与亮度。
 - **修复投屏切回主页空白**：修复 CarPlay 启动或退出切回主页时星环与壁纸偶发空白的问题，退场时延后解码 `ring.jpg` 并在切换完成后主动刷新。
 - **消除内置菜单闪屏并优化分页面资源调度**：缓存菜单行布局、进入内置菜单等页面（`page >= 4`）时主动释放 `ring.jpg` 缓存（261 KB CMA），并按页面调整刷新频率以降低 CPU/内存抖动。
 - **自定义主题隔离优化**：导入自定义主题壁纸时隐藏原厂 P 档徽标并彻底隔离星环 HUD 元素，避免星环组件串入自定义壁纸。
+
+</details>
 
 **MuoM1ng** · [抖音主页](https://www.douyin.com/user/MS4wLjABAAAA6FPt66V9QtKKYDpyu9GQuFowq9ngsZvLzkcKiFVJwFHjlJFLAc7USgD0J9qf-D7Y?from_tab_name=main)
 
