@@ -195,17 +195,13 @@ class MainActivity : ComponentActivity() {
         val service=projection ?: return
         val state by service.state.collectAsState()
         val ble by service.vehicleBle.state.collectAsState()
-        val vehicle by service.vehicleBle.readings.collectAsState()
         var page by rememberSaveable { mutableStateOf("Ninebot_4.3") }
         val home="Ninebot_4.3"
         val ota=service.ota
         val active=state.carLifeRunning || state.outputRunning
         var dialog by remember { mutableStateOf("") }
-        var target by remember { mutableStateOf(0) }
         var choosingHost by remember { mutableStateOf(false) }
         var showMetaDialog by remember { mutableStateOf(false) }
-        var tick by remember { mutableStateOf(0) }
-        LaunchedEffect(Unit) { while(true) { delay(500);tick++ } }
         LaunchedEffect(ota.flashing, ota.themeBusy) {
             if(ota.flashing) {
                 page="仪表固件刷写"
@@ -242,16 +238,23 @@ class MainActivity : ComponentActivity() {
                             VehiclePairing(service,state)
                             Text("请仅选择自己的车辆。等到车机已就绪后再短按 P 键。重新配对可能使原有密钥失效，请在停车时操作。")
                         }
-                        "CarLife Wi-Fi" -> Output(service,state)
-                        "自定义主题壁纸" -> CustomThemeScreen(service)
-                        "仪表固件刷写" -> Firmware(service)
-                        "仪表投屏诊断" -> {
-                            Group("本次会话") {
-                                Text(listOf(state.source,state.connection,state.output,ble.status,"车速 ${vehicle.speed ?: "—"} km/h · 电量 ${vehicle.battery ?: "—"}%").joinToString("\n"),Modifier.padding(16.dp))
+                        "CarLife Wi-Fi" -> {
+                            Output(service,state)
+                            Group("Android 车联") {
+                                val hostSummary = when {
+                                    preferredHost != null && preferredHost in installedHosts -> preferredHost!!.title
+                                    selectedHost != null -> "自动（${selectedHost!!.title}）"
+                                    else -> "未检测到组件"
+                                }
+                                Setting(Icons.Outlined.Settings,Indigo,"本机车联组件",hostSummary) {
+                                    if(active) dialog="请停止投屏后切换车联组件" else choosingHost=true
+                                }
+                                Rule()
+                                Setting(Icons.Outlined.Info,Purple,"导航与音乐卡片",if(Os39MediaListenerService.isNotificationAccessEnabled(this@MainActivity)) "已授权" else "去授权") { showMetaDialog=true }
                             }
-                            TextButton({startLocalCarLife(service,false)},enabled=!active) { Text("仅预览本机 CarLife") }
-                            Group("运行日志") { Text(state.logs.joinToString("\n").ifEmpty{"暂无日志"},Modifier.padding(16.dp)) }
                         }
+                        "壁纸市场" -> CustomThemeScreen(service)
+                        "仪表固件刷写" -> Firmware(service)
                         else -> {
                             Surface(shape=RoundedCornerShape(22.dp)) {
                                 Column {
@@ -264,7 +267,7 @@ class MainActivity : ComponentActivity() {
                                             Text(if(active) "投屏会话中" else if(ble.saved==null)"首次连接 · 待配对" else "已就绪 · 全屏 CarLife",style=MaterialTheme.typography.labelMedium)
                                         }
                                         Column(Modifier.align(Alignment.BottomStart)) {
-                                            Text(ble.saved?.name ?: "Ninebot N3",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                                            Text(ble.saved?.name ?: "Ninebot 4.3",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                                             Text(if(active) if(state.outputRunning || state.output.startsWith("导航") || state.output.startsWith("当前")) state.output else if(ble.busy) ble.status else state.source else "全屏 CarLife · 480 × 272 · 80%",
                                                 style=MaterialTheme.typography.bodySmall,color=UiColor(0xccffffff),maxLines=2)
                                         }
@@ -275,7 +278,7 @@ class MainActivity : ComponentActivity() {
                                         else startLocalCarLife(service,true)
                                     },modifier=Modifier.padding(14.dp).fillMaxWidth().height(48.dp),
                                         colors=androidx.compose.material3.ButtonDefaults.buttonColors(containerColor=if(active) Red else UiColor(0xff0a84ff),contentColor=UiColor.White)) {
-                                        Text(if(active)"停止投屏" else if(ble.saved==null)"首次连接与认证" else "启动九号 N3 投屏",fontWeight=FontWeight.Bold)
+                                        Text(if(active)"停止投屏" else if(ble.saved==null)"首次连接与认证" else "启动九号投屏",fontWeight=FontWeight.Bold)
                                     }
                                 }
                             }
@@ -283,23 +286,8 @@ class MainActivity : ComponentActivity() {
                                 AndroidView(modifier=Modifier.fillMaxWidth().aspectRatio(480f/272).clip(RoundedCornerShape(16.dp)),factory={PreviewView(it,service)})
                                 TextButton({page="全屏"}) { Text("全屏预览") }
                             }
-                            Group("显示与固件") {
-                                Setting(Icons.Outlined.Refresh,Red,"星环刷新率",remember(tick){Asuka.label(2)}) { target=2 }
-                                Rule()
-                                Setting(ImageVector.vectorResource(R.drawable.ic_test_grid),UiColor(0xff28aab4),"动态壁纸帧率",remember(tick){Asuka.label(1)}) { target=1 }
-                                Rule()
-                                Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed),Indigo,"CarLife 帧率","${state.fps} FPS") {
-                                    if(active) dialog="请停止投屏后调整帧率" else target=3
-                                }
-                                Rule()
-                                val metaEnabled = remember(resumed, tick) { Os39MediaListenerService.isNotificationAccessEnabled(this@MainActivity) }
-                                Setting(Icons.Outlined.Info,Purple,"导航与音乐卡片",if(metaEnabled) "已授权" else "去授权") { showMetaDialog = true }
-                                Rule()
-                                Setting(Icons.Outlined.Build,Green,"仪表投屏诊断") { page="仪表投屏诊断" }
-                                Rule()
-                                Setting(Icons.AutoMirrored.Outlined.List,Blue,"仪表性能日志") { dialog=Asuka.summary() }
-                                Rule()
-                                Setting(Icons.Outlined.Settings,UiColor(0xff00c8e8),"自定义主题壁纸","热加载") { page="自定义主题壁纸" }
+                            Group("壁纸与固件") {
+                                Setting(ImageVector.vectorResource(R.drawable.ic_test_grid),UiColor(0xff28aab4),"壁纸市场","在线下载 / 自定义") { page="壁纸市场" }
                                 Rule()
                                 Setting(Icons.Outlined.Build,Orange,"仪表固件刷写") { page="仪表固件刷写" }
                             }
@@ -307,19 +295,11 @@ class MainActivity : ComponentActivity() {
                                 Setting(Icons.Outlined.CheckCircle,Green,"车辆配对与认证",if(ble.saved==null)"未配对" else "已保存") { page="车辆配对与认证" }
                                 Rule()
                                 Setting(Icons.Outlined.Share,Blue,"CarLife Wi-Fi",if(state.connected)"已连接" else "未连接") { page="CarLife Wi-Fi" }
-                                Rule()
-                                val hostSummary = when {
-                                    preferredHost != null && preferredHost in installedHosts -> preferredHost!!.title
-                                    selectedHost != null -> "自动（${selectedHost!!.title}）"
-                                    else -> "未检测到组件"
-                                }
-                                Setting(Icons.Outlined.Settings,Indigo,"本机车联组件",hostSummary) {
-                                    if(active) dialog="请停止投屏后切换车联组件" else choosingHost=true
-                                }
                             }
                             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
                                 TextButton({open("https://www.douyin.com/user/MS4wLjABAAAA6FPt66V9QtKKYDpyu9GQuFowq9ngsZvLzkcKiFVJwFHjlJFLAc7USgD0J9qf-D7Y")}) { Text("MuoM1ng · 抖音主页 ↗") }
                                 Text("参考项目 · NinebotDash、CarWithin、ninebotdebug",style=MaterialTheme.typography.bodySmall,color=UiColor.Gray)
+                                Text("本软件开源免费",style=MaterialTheme.typography.bodySmall,color=UiColor.Gray)
                                 Spacer(Modifier.height(28.dp))
                             }
                         }
@@ -327,21 +307,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if(target!=0) AlertDialog(onDismissRequest={target=0},title={Text(listOf("","动态壁纸帧率","星环刷新率","CarLife 帧率")[target])},
-            text={Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(when(target) {
-                    3 -> "手机发送目标帧率，实际帧率取决于车联组件及网络。"
-                    else -> "仅停车操作。保持投屏或在 90 秒内启动投屏，仪表将短暂显示设置画面。退出投屏后查看，冷启动恢复默认。"+if(target==2)"星环 60 FPS 需要兼容固件。" else "内置壁纸最高 24 FPS，60 FPS 适用于兼容的动态主题。"
-                })
-                when(target) { 1->listOf(12,16,20,24,30,60);2->listOf(16,20,24,30,60);else->listOf(10,15,20,25,30,45,60) }.forEach { fps ->
-                    TextButton({
-                        if(target==3) service.selectFps(fps)
-                        else if((vehicle.speed ?: 0.0)>0) dialog="请停车后操作"
-                        else Asuka.choose(target,fps)
-                        target=0
-                    },Modifier.fillMaxWidth()) { Text("$fps FPS") }
-                }
-            }},confirmButton={TextButton({target=0}) { Text("取消") }})
         if(choosingHost) AlertDialog(onDismissRequest={choosingHost=false},title={Text("本机车联组件")},
             text={Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(if(installedHosts.isEmpty()) "未检测到 OPPO Car+、小米 CarWith、vivo Jovi InCar、三星车联或百度 CarLife+。请确认系统车联及对应 CarLife 组件已安装，或安装独立百度 CarLife+。"
@@ -396,7 +361,7 @@ class MainActivity : ComponentActivity() {
     private fun Output(service: ProjectionService, state: ProjectionState) {
         var editingArea by remember(state.model) { mutableStateOf(false) }
         Group("输出设置") {
-            Text("九号 N3 · 4.3 寸",Modifier.padding(16.dp))
+            Text("九号 · 4.3 寸",Modifier.padding(16.dp))
             Rule()
             Setting(Icons.Outlined.Build, Gray, "显示区域", enabled = !state.outputRunning) { editingArea = true }
             Rule()
@@ -423,20 +388,6 @@ class MainActivity : ComponentActivity() {
             if (state.connected || state.connecting) {
                 Rule()
                 Setting(Icons.Outlined.Close, Red, "断开仪表", onClick = service::disconnect)
-            }
-        }
-        if (state.model.supportsVehicleBle && !state.carLifeRunning) VehiclePairing(service, state)
-        Group("投屏") {
-            Text(state.output, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-            Rule()
-            if (state.outputRunning) {
-                Setting(ImageVector.vectorResource(R.drawable.ic_stop_screen), Red, "停止仪表投屏") { service.pauseOutput() }
-            } else {
-                Setting(Icons.Outlined.PlayArrow, Blue, "投送 CarLife", enabled = state.connected && state.carLifeRunning) {
-                    service.startOutput(false)
-                }
-                Rule()
-                Setting(ImageVector.vectorResource(R.drawable.ic_test_grid), Orange, "动态测试图", enabled = state.connected) { service.startOutput(true) }
             }
         }
         Text("让仪表进入投屏模式，再扫描并选择对应设备。", Modifier.padding(horizontal = 8.dp),

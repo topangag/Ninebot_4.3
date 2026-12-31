@@ -25,6 +25,7 @@ class Os39MediaListenerService : NotificationListenerService() {
     private var activeController: MediaController? = null
     private var lastArtTrackId: Long = 0L
     private var lastArtRgb565: ByteArray? = null
+    private var lastArtHd: Os39MetadataBridge.CoverHD? = null
     private var activeNavPackage: String? = null
 
     private val controllerCallback = object : MediaController.Callback() {
@@ -143,18 +144,22 @@ class Os39MediaListenerService : NotificationListenerService() {
         val posMs = estimatePositionMs(state, durMs)
 
         val tid = Os39MetadataBridge.fnv1a32(title + "\u0000" + artist)
-        val artRgb565 = if (tid == lastArtTrackId && lastArtRgb565 != null) {
-            lastArtRgb565
+        val artRgb565: ByteArray?
+        val artHd: Os39MetadataBridge.CoverHD?
+        if (tid == lastArtTrackId && lastArtRgb565 != null) {
+            artRgb565 = lastArtRgb565
+            artHd = lastArtHd
         } else {
             val bmp = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
                 ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-            val encoded = bmp?.let { Os39MetadataBridge.renderCoverRGB565(it) }
-            if (encoded != null) {
+            artRgb565 = bmp?.let { Os39MetadataBridge.renderCoverRGB565(it) }
+            artHd = bmp?.let { Os39MetadataBridge.renderCoverHDJpeg(it) }
+            if (artRgb565 != null) {
                 lastArtTrackId = tid
-                lastArtRgb565 = encoded
+                lastArtRgb565 = artRgb565
+                lastArtHd = artHd
             }
-            encoded
         }
 
         Os39MetadataBridge.updateMusic(
@@ -164,6 +169,7 @@ class Os39MediaListenerService : NotificationListenerService() {
             posS = (posMs / 1000L).toInt(),
             durS = (durMs / 1000L).toInt(),
             artworkRgb565 = artRgb565,
+            artworkHd = artHd,
         )
     }
 

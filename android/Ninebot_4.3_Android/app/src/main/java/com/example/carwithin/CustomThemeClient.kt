@@ -607,7 +607,7 @@ object CustomThemeEngine {
 internal fun CustomThemeScreen(service: ProjectionService) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var host by remember { mutableStateOf(service.instrumentRoute?.remote()?.hostAddress ?: "192.168.100.1") }
+    var host by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(service.instrumentRoute?.remote()?.hostAddress ?: "192.168.169.1") }
     var themeName by remember { mutableStateOf("未加载主题") }
     var activeRfs by remember { mutableStateOf<ByteArray?>(null) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
@@ -615,30 +615,46 @@ internal fun CustomThemeScreen(service: ProjectionService) {
     var lastJpeg by remember { mutableStateOf<ByteArray?>(null) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var status by remember { mutableStateOf("V38 · 选择 .nbtheme 或相册图片。请停车、停止投屏并连接仪表 Wi-Fi，主题资源上限 2 MiB。") }
+    var status by remember { mutableStateOf("选择 .nbtheme 或相册图片。请停车、停止投屏并连接仪表 Wi-Fi，主题资源上限 2 MiB。") }
 
     DisposableEffect(service) {
         onDispose { service.ota.stopThemeTransfer() }
     }
-    var selectedSlot by remember { mutableIntStateOf(0) }
-    val slotLabels = listOf("仪表当前", "自定义 A", "自定义 B", "自定义 C")
-    var confirmPush by remember { mutableStateOf(false) }
-    var confirmReset by remember { mutableStateOf(false) }
-    var pendingLogCsv by remember { mutableStateOf<String?>(null) }
-    val csvExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        val csv = pendingLogCsv
-        pendingLogCsv = null
-        if (uri == null || csv == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray(Charsets.UTF_8)) }
-                        ?: error("无法写入 CSV 文件")
-                }
-            }.onSuccess { status = "仪表日志 CSV 已保存" }
-                .onFailure { status = "保存 CSV 失败：${it.message}" }
-        }
+    var selectedSlot by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    val slotLabels = listOf("当前槽", "槽 A", "槽 B", "槽 C")
+    var mode by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    Segments(listOf("壁纸市场","自定义导入"),mode,!busy) { mode=it }
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Text("目标槽位",style=MaterialTheme.typography.labelMedium)
+        Segments(slotLabels,selectedSlot,!busy) { selectedSlot=it }
     }
+    var confirmReset by remember { mutableStateOf(false) }
+    if(mode==0) {
+        Text("停车并停止投屏。导入会替换所选槽位的壁纸和开机动画，未连接仪表时可先下载缓存。",style=MaterialTheme.typography.bodySmall)
+        var addressMenu by remember { mutableStateOf(false) }
+        var editAddress by remember { mutableStateOf(false) }
+        Box {
+            TextButton({ addressMenu=true },enabled=!busy) { Text("仪表推送地址 · $host  ▾") }
+            DropdownMenu(expanded=addressMenu,onDismissRequest={ addressMenu=false }) {
+                listOf("192.168.169.1","192.168.100.1").forEach { ip ->
+                    DropdownMenuItem(text={ Text(ip) },onClick={ host=ip;addressMenu=false })
+                }
+                DropdownMenuItem(text={ Text("自定义 IP 地址") },onClick={ editAddress=true;addressMenu=false })
+                DropdownMenuItem(text={ Text("恢复仪表默认主题",color=Color.Red) },onClick={ confirmReset=true;addressMenu=false })
+            }
+        }
+        if(editAddress) {
+            var draft by remember { mutableStateOf(host) }
+            AlertDialog(onDismissRequest={ editAddress=false },title={ Text("自定义 IP 地址") },
+                text={ OutlinedTextField(draft,{ draft=it },singleLine=true,label={ Text("局域网 IPv4 地址") }) },
+                dismissButton={ TextButton({ editAddress=false }) { Text("取消") } },
+                confirmButton={ TextButton({ host=draft.trim();editAddress=false },
+                    enabled=runCatching { Gate.endpoint(draft.trim(),16870) }.isSuccess) { Text("保存") } })
+        }
+        MarketList(service,host.trim(),selectedSlot,busy) { busy=it }
+    }
+    var confirmPush by remember { mutableStateOf(false) }
+
     val nbPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || busy) return@rememberLauncherForActivityResult
         busy = true
@@ -689,6 +705,34 @@ internal fun CustomThemeScreen(service: ProjectionService) {
         }
     }
 
+    fun editBoot(video:Uri?,tier:Int,clear:Boolean=false) {
+        val base=activeRfs ?: return
+        if(busy) return
+        busy=true
+        status="正在处理开机动画…"
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val archive=importedArchive ?: CustomThemeEngine.packNbtheme(themeName,checkNotNull(lastJpeg),base)
+                    val frames=when {
+                        clear -> emptyList()
+                        video!=null -> BootEditor.sample(context,video,tier)
+                        else -> null
+                    }
+                    BootEditor.edit(archive,frames,tier)
+                }
+            }.onSuccess { (rfs,archive) ->
+                activeRfs=rfs
+                importedArchive=archive
+                status="已更新主题（${rfs.size/1024} KiB / 2048 KiB）"
+            }.onFailure { status="已保留原主题：${it.message}" }
+            busy=false
+        }
+    }
+    val videoPicker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if(uri!=null) activeRfs?.let { editBoot(uri,BootEditor.tier(it)) }
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val jpg = lastJpeg
         val rfs = activeRfs ?: return@rememberLauncherForActivityResult
@@ -706,7 +750,7 @@ internal fun CustomThemeScreen(service: ProjectionService) {
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    if(mode==1) Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(themeName, fontWeight = FontWeight.Bold)
@@ -719,7 +763,7 @@ internal fun CustomThemeScreen(service: ProjectionService) {
                     if (bmp != null) {
                         Image(bmp.asImageBitmap(), contentDescription = "壁纸预览", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     } else {
-                        Text("480 × 272 预览区", color = Color.Gray)
+                        Text("从相册选图，或导入本地 .nbtheme 文件", color = Color.Gray)
                     }
                 }
                 Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -735,13 +779,24 @@ internal fun CustomThemeScreen(service: ProjectionService) {
                 Text("导入 .nbtheme")
             }
             OutlinedButton({ photoPicker.launch("image/*") }, Modifier.weight(1f), enabled = !busy) {
-                Text("相册选图制作")
+                Text("相册选图")
             }
         }
 
+        activeRfs?.let { rfs ->
+            val count=BootEditor.count(rfs)
+            val tier=BootEditor.tier(rfs)
+            val rate=BootEditor.rates[tier]
+            Text(if(count==0) "开机动画 · 未附加" else "开机动画 · $count 帧 @ $rate FPS")
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ videoPicker.launch("video/*") },Modifier.weight(1f),enabled=!busy) { Text("附加开机视频") }
+                TextButton({ editBoot(null,0,true) },enabled=!busy && count>0) { Text("清除") }
+            }
+            if(count>0) Segments(BootEditor.rates.map { "$it FPS" },tier,!busy) { editBoot(null,it) }
+        }
         if ((importedArchive != null || lastJpeg != null) && activeRfs != null) {
             OutlinedButton({ exportLauncher.launch("custom_theme.nbtheme") }, Modifier.fillMaxWidth(), enabled = !busy) {
-                Text("导出通用 .nbtheme（互通 Windows / iOS）")
+                Text("导出 .nbtheme 文件")
             }
         }
 
@@ -754,17 +809,6 @@ internal fun CustomThemeScreen(service: ProjectionService) {
                         TextButton({ host = ip }, enabled = !busy) { Text(ip) }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    slotLabels.forEachIndexed { idx, label ->
-                        FilterChip(
-                            selected = selectedSlot == idx,
-                            onClick = { if (!busy) selectedSlot = idx },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                            enabled = !busy,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
                 Button(
                     onClick = { if (activeRfs != null) confirmPush = true },
                     enabled = !busy && activeRfs != null,
@@ -773,7 +817,7 @@ internal fun CustomThemeScreen(service: ProjectionService) {
                 if (confirmPush) AlertDialog(
                     onDismissRequest = { confirmPush = false },
                     title = { Text("确认替换壁纸") },
-                    text = { Text("将覆盖${slotLabels[selectedSlot]}槽的壁纸和开机动画。指定 A/B/C 需要 OS3.2 且车辆静止。") },
+                    text = { Text("将覆盖${slotLabels[selectedSlot]}的壁纸和开机动画。指定 A/B/C 需要 OS3.2 且车辆静止。") },
                     dismissButton = { TextButton({ confirmPush = false }) { Text("取消") } },
                     confirmButton = {
                         TextButton(onClick = {
@@ -798,51 +842,30 @@ internal fun CustomThemeScreen(service: ProjectionService) {
                     },
                 )
 
-                FilledTonalButton(
-                    onClick = {
-                        busy = true; progress = 0f
-                        status = "请停车，打开仪表的「按键与系统 → 仪表日志」并保持在该页。"
-                        scope.launch {
-                            runCatching {
-                                val target = host.trim()
-                                service.ota.themeTransfer(target) { wifi ->
-                                    CustomThemeEngine.readDashboardLog(target, CustomThemeEngine.TCP_PORT, wifi = wifi)
-                                }
-                            }.onSuccess { (csv, count) ->
-                                pendingLogCsv = csv
-                                status = "读取完成，共 $count 条，请选择保存位置。"
-                                csvExportLauncher.launch("Asuka-log.csv")
-                            }.onFailure {
-                                status = "请确认 OS3.2 仪表已停车并打开「按键与系统 → 仪表日志」。${it.message}"
-                            }
-                            busy = false
-                        }
-                    },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("读取仪表日志并导出 CSV") }
-
                 OutlinedButton(onClick = { confirmReset = true }, enabled = !busy,
                     modifier = Modifier.fillMaxWidth()) { Text("重置仪表当前槽（与上方推送目标无关）") }
-                if (confirmReset) AlertDialog(
-                    onDismissRequest = { confirmReset = false },
-                    title = { Text("重置仪表当前槽？") },
-                    text = { Text("这会移除仪表当前槽保存的自定义主题（与上方推送目标无关），手机里的文件会保留。") },
-                    dismissButton = { TextButton({ confirmReset = false }) { Text("取消") } },
-                    confirmButton = { TextButton(onClick = {
-                        confirmReset = false
-                        busy = true; progress = 0f; status = "正在恢复车机默认主题..."
-                        scope.launch {
-                            runCatching {
-                                val target = host.trim()
-                                service.ota.themeTransfer(target) { wifi -> CustomThemeEngine.resetToDefault(target, wifi = wifi) }
-                            }.onSuccess { status = "已恢复内置默认 Asuka 主题" }
-                                .onFailure { status = "恢复失败：${it.message}" }
-                            busy = false
-                        }
-                    }) { Text("确认恢复") } }
-                )
+
             }
         }
     }
+
+    if (confirmReset) AlertDialog(
+        onDismissRequest = { confirmReset = false },
+        title = { Text("重置仪表当前槽？") },
+        text = { Text("这会移除仪表当前槽保存的自定义主题（与上方推送目标无关），手机里的文件会保留。") },
+        dismissButton = { TextButton({ confirmReset = false }) { Text("取消") } },
+        confirmButton = { TextButton(onClick = {
+            confirmReset = false
+            busy = true; progress = 0f; status = "正在恢复车机默认主题..."
+            scope.launch {
+                runCatching {
+                    val target = host.trim()
+                    service.ota.themeTransfer(target) { wifi -> CustomThemeEngine.resetToDefault(target, wifi = wifi) }
+                }.onSuccess { status = "已恢复内置默认 Asuka 主题" }
+                    .onFailure { status = "恢复失败：${it.message}" }
+                busy = false
+            }
+        }) { Text("确认恢复") } }
+    )
+    if(mode==0 && (status.startsWith("恢复") || status.startsWith("已恢复"))) Text(status)
 }

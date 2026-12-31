@@ -2,7 +2,7 @@
 
 > **[iOS 1.2.7（Build 74）与 Asuka OS4.1 V146 预发布版](https://github.com/topangag/Ninebot_4.3/releases/tag/1.2.7)** · 九号 4.3 英寸仪表，原厂 1945 基线。仅供停车复测，尚未完成实车及官方 App 兼容性验证。
 >
-> [Android 0.1.8](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.8) 同步对齐 iOS 1.2.2 与 Asuka OS 3.9.18：新增导航与音乐双卡片（含实时专辑封面）、自定义主题槽位选择（A/B/C）及仪表日志 CSV 导出。
+> [Android 0.1.9](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.9) 精简首页，新增壁纸市场、自定义导入和开机视频编辑。仅供停车测试。
 >
 > [OS 3.9.18 固件源码和验证说明](firmware/OS3.9.18/) · [V38 历史源码](firmware/V38/) · [自定义主题设计 Skill](skills/nbtheme-creator-pack/SKILL.md) · [下载 Skill ZIP](https://github.com/topangag/Ninebot_4.3/releases/download/1.0.14/nbtheme-creator-pack.zip)
 
@@ -10,13 +10,13 @@
 
 - **iOS / iPhone 版**　[下载 1.2.7 未签名 IPA](https://github.com/topangag/Ninebot_4.3/releases/download/1.2.7/Ninebot_4.3-1.2.7-unsigned.ipa) · [应用源码](App/) · [核心源码](Sources/)。需自行签名。原版 IPA 内含可提取的共享配件身份材料。
 - **仪表固件**　[下载 OS4.1 V146 停车测试版](assets/Asuka-OS4-OS41-V146-SAFE-SLOT.bin) · [源码及验证结果](firmware/OS4.1-V146/) · [历史版本 OS 3.9.18](assets/Asuka-OS3-OS3918-SAFE-SLOT.bin)
-- **Android / 安卓版**：位于 [`android/`](android/) 目录，最新版 Release 标签为 `android-v0.1.8`（`.apk`）
+- **Android / 安卓版**：位于 [`android/`](android/) 目录，最新版 Release 标签为 `android-v0.1.9`（`.apk`）
 
 ## 版本更新
 
 ### 从 Asuka OS 3.9.18（V50）升级到 [OS 4.1 V146](https://github.com/topangag/Ninebot_4.3/releases/tag/1.2.7)
 
-以下汇总 V51–V146 的累计变化。配套应用为 **iOS 1.2.7（Build 74）** 和 **Android 0.1.8**，两端功能有差异，详见下方说明。
+以下汇总 V51–V146 的累计变化。配套应用为 **iOS 1.2.7（Build 74）** 和 **Android 0.1.9**，两端功能有差异，详见下方说明。
 
 > 
 #### 仪表上有哪些变化？
@@ -42,9 +42,9 @@
 - **投屏与连接**　根据视频帧大小动态调整 JPEG 压缩质量，减少超出传输预算时的重复编码。读取仪表日志时优先连接当前 Wi-Fi 网段，加入连接超时和取消操作，处理导出长时间无响应的问题。
 - **日志导出**　从「导出日志」选择仪表 CSV 或 App 运行日志 TXT，分别用于检查仪表状态和手机连接过程。
 
-**[Android 0.1.8](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.8)**
+**[Android 0.1.9](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.9)**
 
-Android 端补齐导航与音乐双卡片、专辑封面、A/B/C 主题槽位选择和仪表日志 CSV 导出。这一版对齐的是 iOS 1.2.2 与 OS 3.9.18，未同步后续 iOS 壁纸市场和高清封面功能。
+Android 端使用 CarLife 投屏，支持在线壁纸市场、下载缓存、A/B/C 槽、自定义开机动画及主题导出。车联组件和通知授权移至 CarLife Wi-Fi 页，移除帧率、诊断和日志导出入口。尚未完成实车验证。
 
 <details>
 <summary>展开查看各阶段的固件改动与技术细节（V51–V146）</summary>

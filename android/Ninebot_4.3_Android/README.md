@@ -1,4 +1,14 @@
-# Ninebot_4.3 Android 0.1.7 · OS 3.1.1 V22
+# Ninebot_4.3 Android 0.1.9 · 停车测试版
+
+[下载 APK 和校验文件](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.9) · 开源免费 · AGPL-3.0
+
+首页保留壁纸市场、仪表固件刷写、车辆配对与认证、CarLife Wi-Fi。车联组件选择与通知授权在 CarLife Wi-Fi 页。壁纸市场支持联网下载、缓存、当前槽和 A/B/C 槽。自定义导入支持相册、.nbtheme、开机视频和导出。已移除帧率、诊断及日志导出入口。
+
+Android 8.0 起。沿用 0.1.8 的公开调试签名，仅供测试。尚未完成真机及官方九号 App 实车共存验证。停车并停止投屏后再导入，所选槽的原壁纸和开机动画将被覆盖。
+
+可在 Android Studio 打开本目录，使用 JDK 21 和 Android SDK 37 构建。Verify-OTA.ps1 的完整回归需要本地固件及测试样本，独立源码包不包含这些样本。
+
+## 历史版本 Ninebot_4.3 Android 0.1.7 · OS 3.1.1 V22
 
 开源免费 · AGPL-3.0。离线候选，尚未完成实车验证。主页设置 CarLife 目标最高 60 FPS，首帧兼容回退上限 30 FPS。动态主题与星环可分别选择 60 FPS，内置素材最高 24 FPS。实际显示取决于协商、传输及仪表负载。测试 APK 和旧版使用相同调试证书。
 

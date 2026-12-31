@@ -1,5 +1,6 @@
 $ErrorActionPreference="Stop"
-$root=(Resolve-Path "$PSScriptRoot/..").Path
+$root=(Resolve-Path "$PSScriptRoot/../../..").Path
+$env:N3_MARKET_SAMPLES="$root/runtime/android019/remote"
 $k="$root/runtime/ninebot-field-logs/n3-ota-20261216/tft-1945"
 $env:N3_AUDIT_STOCK=(Resolve-Path "$root/Ninebot_4.3/assets/Stock-1945-OS-Only-Restore.bin").Path
 $env:N3_AUDIT_CUSTOM=(Resolve-Path "$root/Ninebot_4.3/assets/Asuka-OS2-V28-SAFE-SLOT.bin").Path

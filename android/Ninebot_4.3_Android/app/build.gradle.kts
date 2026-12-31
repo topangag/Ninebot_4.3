@@ -13,8 +13,8 @@ android {
         applicationId = "com.muom1ng.n3"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.1.8-n3"
+        versionCode = 12
+        versionName = "0.1.9-n3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -49,6 +49,9 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     testImplementation(libs.junit)
+    val jsonJar = providers.environmentVariable("N3_TEST_JSON").orNull
+    if (jsonJar != null) testImplementation(files(jsonJar))
+    else testImplementation("org.json:json:20250517")
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 if(!$env:JAVA_HOME){$env:JAVA_HOME='C:\AndroidTools\jdk21'}
 if(!$env:ANDROID_HOME){$env:ANDROID_HOME='C:\AndroidTools\sdk'}
 if(!$env:GRADLE_USER_HOME -and (Test-Path 'C:\AndroidTools\gradle-home')){$env:GRADLE_USER_HOME='C:\AndroidTools\gradle-home'}
+if(Test-Path 'C:\AndroidTools\work\json-20250517.jar'){ $env:N3_TEST_JSON='C:\AndroidTools\work\json-20250517.jar' }
 $stage=if(Test-Path 'C:\AndroidTools\work'){'C:\AndroidTools\work\N3AndroidExport'}else{Join-Path $env:TEMP 'N3AndroidExport'}
 $null=New-Item -ItemType Directory -Force $stage
 robocopy $PSScriptRoot $stage /E /XD .git .gradle .kotlin build .idea /XF local.properties *.jks *.keystore /NFL /NDL /NJH /NJS | Out-Null

@@ -10,6 +10,7 @@ import android.graphics.RectF
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.CRC32
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -31,6 +32,12 @@ object Os39MetadataBridge {
     const val COVER_BYTES = COVER_WIDTH * COVER_HEIGHT * 2 // 5202 B RGB565 LE
     const val COVER_CHUNK_BYTES = 867                      // 6 * 867 == 5202 exact
     const val COVER_CHUNK_COUNT = 6
+    const val COVER_HD_MAX_BYTES = 24_576
+    const val COVER_HD_CHUNK_BYTES = 896
+    const val COVER_HD_MAX_CHUNKS = 28
+    const val CAP_HD_COVER = 0x0008
+    const val CAPS_ALL = 0x000F
+    const val CAPS_RETRY_MS = 3_000L
 
     enum class PacketKind(val raw: Byte) {
         NAV(1),
@@ -40,7 +47,17 @@ object Os39MetadataBridge {
         CLEAR_ALL(5),
         CAPS(6),
         COVER(7),
+        COVER_HD(8),
     }
+
+    data class CoverHD(
+        val jpeg: ByteArray,
+        val width: Int,
+        val height: Int,
+        val contentID: Long,
+        val crc32: Long,
+        val chunkCount: Int,
+    )
 
     enum class NavDirection(val raw: Byte) {
         NONE(0),
@@ -81,6 +98,7 @@ object Os39MetadataBridge {
         var durS: Int = 0,
         var trackID: Long = 0L,
         var coverRGB565: ByteArray? = null,
+        var coverHD: CoverHD? = null,
         var coverTrackID: Long = 0L,
     )
 
@@ -91,15 +109,20 @@ object Os39MetadataBridge {
     private var musicSeq = 0
     private var coverSeq = 0
     private var capsSent = false
+    private var lastCapsSentAt = -10_000L
+    private var peerSupportsHD = false
     private var navDirty = false
     private var musicDirty = false
     private var coverNextChunk = COVER_CHUNK_COUNT
+    private var hdNextChunk = 0
+    private var hdSentContentID = 0L
     private var lastSentCoverTrackID = 0L
     private var pendingClearNav = false
     private var pendingClearMusic = false
     private var pendingClearAll = false
     private var lastNavSentAt = -10_000L
     private var lastMusicSentAt = -10_000L
+    private var lastHDSentAt = -10_000L
 
     // Privacy-safe counters only
     @Volatile var navRxCount: Int = 0
@@ -109,21 +132,64 @@ object Os39MetadataBridge {
     @Volatile var coverRxCount: Int = 0
         private set
 
+    @JvmStatic
+    fun hasPendingHDChunks(): Boolean = synchronized(lock) {
+        val hd = music.coverHD
+        peerSupportsHD && music.active && music.playState != PlayState.STOPPED &&
+            coverNextChunk >= COVER_CHUNK_COUNT && hd != null &&
+            music.coverTrackID == music.trackID &&
+            hdSentContentID != hd.contentID && hdNextChunk < hd.chunkCount
+    }
+
+    @JvmStatic
+    fun resetPeerCaps() {
+        synchronized(lock) {
+            capsSent = false
+            peerSupportsHD = false
+            lastCapsSentAt = -10_000L
+            hdNextChunk = 0
+            hdSentContentID = 0L
+        }
+    }
+
+    @JvmStatic
+    fun receiveInstrumentPacket(data: ByteArray) {
+        if (data.size < 12) return
+        if (data[0] != MAGIC[0] || data[1] != MAGIC[1] || data[2] != MAGIC[2] || data[3] != MAGIC[3]) return
+        if (data[4] != VERSION || data[5] != PacketKind.CAPS.raw) return
+        val flags = (data[8].toInt() and 0xFF) or ((data[9].toInt() and 0xFF) shl 8)
+        val hd = (flags and CAP_HD_COVER) != 0
+        synchronized(lock) {
+            val becameHD = hd && !peerSupportsHD
+            peerSupportsHD = hd
+            if (becameHD) {
+                hdNextChunk = 0
+                hdSentContentID = 0L
+                lastHDSentAt = -10_000L
+            }
+        }
+    }
+
     fun reset() {
         synchronized(lock) {
             val hadAny = nav.active || music.active || capsSent
             nav = NavState()
             music = MusicState()
             capsSent = false
+            lastCapsSentAt = -10_000L
+            peerSupportsHD = false
             navDirty = false
             musicDirty = false
             coverNextChunk = COVER_CHUNK_COUNT
+            hdNextChunk = 0
+            hdSentContentID = 0L
             lastSentCoverTrackID = 0L
             pendingClearNav = false
             pendingClearMusic = false
             pendingClearAll = hadAny
             lastNavSentAt = -10_000L
             lastMusicSentAt = -10_000L
+            lastHDSentAt = -10_000L
         }
     }
 
@@ -131,11 +197,14 @@ object Os39MetadataBridge {
     fun resetSession() {
         synchronized(lock) {
             capsSent = false
+            lastCapsSentAt = -10_000L
+            peerSupportsHD = false
             navSeq = 0
             musicSeq = 0
             coverSeq = 0
             lastNavSentAt = -10_000L
             lastMusicSentAt = -10_000L
+            lastHDSentAt = -10_000L
             pendingClearAll = false
             if (nav.active && nav.dir != NavDirection.NONE) navDirty = true
             if (music.active && music.playState != PlayState.STOPPED) {
@@ -143,6 +212,8 @@ object Os39MetadataBridge {
                 if (music.coverRGB565 != null && music.coverTrackID == music.trackID) {
                     lastSentCoverTrackID = 0L
                     coverNextChunk = 0
+                    hdNextChunk = 0
+                    hdSentContentID = 0L
                 }
             }
         }
@@ -210,6 +281,7 @@ object Os39MetadataBridge {
         posS: Int,
         durS: Int,
         artworkRgb565: ByteArray? = null,
+        artworkHd: CoverHD? = null,
     ) {
         synchronized(lock) {
             musicRxCount++
@@ -250,16 +322,22 @@ object Os39MetadataBridge {
                 if (tid != music.trackID) {
                     music.trackID = tid
                     music.coverRGB565 = null
+                    music.coverHD = null
                     music.coverTrackID = 0L
                     coverNextChunk = COVER_CHUNK_COUNT
+                    hdNextChunk = 0
+                    hdSentContentID = 0L
                     changed = true
                 }
                 if (artworkRgb565 != null && artworkRgb565.size == COVER_BYTES &&
                     music.coverTrackID != tid && lastSentCoverTrackID != tid) {
                     coverRxCount++
                     music.coverRGB565 = artworkRgb565
+                    music.coverHD = artworkHd
                     music.coverTrackID = tid
                     coverNextChunk = 0
+                    hdNextChunk = 0
+                    hdSentContentID = 0L
                 }
                 if (!music.active) {
                     music.active = true
@@ -278,6 +356,8 @@ object Os39MetadataBridge {
             val wasActive = music.active
             music = MusicState()
             coverNextChunk = COVER_CHUNK_COUNT
+            hdNextChunk = 0
+            hdSentContentID = 0L
             lastSentCoverTrackID = 0L
             if (wasActive) pendingClearMusic = true
             musicDirty = false
@@ -293,9 +373,10 @@ object Os39MetadataBridge {
                 out.add(encodeHeader(PacketKind.CLEAR_ALL, 0, 0, ByteArray(0)))
                 return out
             }
-            if (!capsSent && (nav.active || music.active)) {
+            if ((nav.active || music.active) && (!capsSent || (!peerSupportsHD && nowMs - lastCapsSentAt >= CAPS_RETRY_MS))) {
                 capsSent = true
-                out.add(encodeHeader(PacketKind.CAPS, 0, 0x0007, ByteArray(0)))
+                lastCapsSentAt = nowMs
+                out.add(encodeHeader(PacketKind.CAPS, 0, CAPS_ALL, ByteArray(0)))
             }
             if (pendingClearNav) {
                 pendingClearNav = false
@@ -313,6 +394,8 @@ object Os39MetadataBridge {
                 pendingClearMusic = false
                 musicDirty = false
                 coverNextChunk = COVER_CHUNK_COUNT
+                hdNextChunk = 0
+                hdSentContentID = 0L
                 lastSentCoverTrackID = 0L
                 out.add(encodeHeader(PacketKind.CLEAR_MUSIC, 0, 0, ByteArray(0)))
             } else if (music.active && music.playState != PlayState.STOPPED) {
@@ -324,15 +407,31 @@ object Os39MetadataBridge {
                     out.add(encodeMusic(music, musicSeq))
                 }
                 val rgb565 = music.coverRGB565
-                if (coverNextChunk < COVER_CHUNK_COUNT && rgb565 != null && music.coverTrackID == music.trackID) {
-                    if (coverNextChunk == 0) lastSentCoverTrackID = music.trackID
-                    val endIdx = minOf(coverNextChunk + 3, COVER_CHUNK_COUNT)
-                    for (idx in coverNextChunk until endIdx) {
-                        coverSeq = (coverSeq + 1) and 0xFFFF
-                        if (coverSeq == 0) coverSeq = 1
-                        out.add(encodeCoverChunk(rgb565, music.trackID, idx, coverSeq))
+                if (rgb565 != null && music.coverTrackID == music.trackID) {
+                    if (coverNextChunk < COVER_CHUNK_COUNT) {
+                        if (coverNextChunk == 0) lastSentCoverTrackID = music.trackID
+                        val endIdx = minOf(coverNextChunk + 3, COVER_CHUNK_COUNT)
+                        for (idx in coverNextChunk until endIdx) {
+                            coverSeq = (coverSeq + 1) and 0xFFFF
+                            if (coverSeq == 0) coverSeq = 1
+                            out.add(encodeCoverChunk(rgb565, music.trackID, idx, coverSeq))
+                        }
+                        coverNextChunk = endIdx
+                    } else if (peerSupportsHD) {
+                        val hd = music.coverHD
+                        if (hd != null && hdSentContentID != hd.contentID &&
+                            hdNextChunk < hd.chunkCount && nowMs - lastHDSentAt >= 45L) {
+                            val endIdx = minOf(hdNextChunk + 2, hd.chunkCount)
+                            for (idx in hdNextChunk until endIdx) {
+                                coverSeq = (coverSeq + 1) and 0xFFFF
+                                if (coverSeq == 0) coverSeq = 1
+                                out.add(encodeCoverHDChunk(hd, music.trackID, idx, coverSeq))
+                            }
+                            hdNextChunk = endIdx
+                            lastHDSentAt = nowMs
+                            if (hdNextChunk >= hd.chunkCount) hdSentContentID = hd.contentID
+                        }
                     }
-                    coverNextChunk = endIdx
                 }
             }
             return out
@@ -401,6 +500,70 @@ object Os39MetadataBridge {
         bb.putShort((offset and 0xFFFF).toShort())
         if (len > 0) bb.put(rgb565, offset, len)
         return encodeHeader(PacketKind.COVER, seq, 0, bb.array())
+    }
+
+    internal fun encodeCoverHDChunk(hd: CoverHD, trackID: Long, chunkIndex: Int, seq: Int): ByteArray {
+        val offset = chunkIndex * COVER_HD_CHUNK_BYTES
+        val end = minOf(offset + COVER_HD_CHUNK_BYTES, hd.jpeg.size)
+        val len = (end - offset).coerceAtLeast(0)
+        val bb = ByteBuffer.allocate(20 + len).order(ByteOrder.LITTLE_ENDIAN)
+        bb.putInt((trackID and 0xFFFFFFFFL).toInt())
+        bb.putInt((hd.contentID and 0xFFFFFFFFL).toInt())
+        bb.putShort((hd.jpeg.size and 0xFFFF).toShort())
+        bb.putShort((hd.width and 0xFFFF).toShort())
+        bb.putShort((hd.height and 0xFFFF).toShort())
+        bb.put(chunkIndex.toByte())
+        bb.put(hd.chunkCount.toByte())
+        bb.putInt((hd.crc32 and 0xFFFFFFFFL).toInt())
+        if (len > 0) bb.put(hd.jpeg, offset, len)
+        return encodeHeader(PacketKind.COVER_HD, seq, 0, bb.array())
+    }
+
+    /** Encodes raw Bitmap artwork into square 256x256 (or 192x192) baseline JPEG <= 24 KiB without baked corners/vignette. */
+    fun renderCoverHDJpeg(src: Bitmap): CoverHD? {
+        if (src.width <= 0 || src.height <= 0 || src.isRecycled) return null
+        val tiers = listOf(256 to intArrayOf(85, 75, 65), 192 to intArrayOf(80, 68, 55))
+        val baos = ByteArrayOutputStream(16_384)
+        for ((dim, qualities) in tiers) {
+            val outBmp = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(outBmp)
+                canvas.drawColor(Color.rgb(14, 21, 30))
+                val srcW = src.width.toFloat().coerceAtLeast(1f)
+                val srcH = src.height.toFloat().coerceAtLeast(1f)
+                val scale = max(dim / srcW, dim / srcH)
+                val drawW = srcW * scale
+                val drawH = srcH * scale
+                val dstRect = RectF((dim - drawW) * 0.5f, (dim - drawH) * 0.5f, (dim + drawW) * 0.5f, (dim + drawH) * 0.5f)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(src, null, dstRect, paint)
+                for (q in qualities) {
+                    baos.reset()
+                    if (outBmp.compress(Bitmap.CompressFormat.JPEG, q, baos)) {
+                        val jpg = baos.toByteArray()
+                        if (jpg.size in 2..COVER_HD_MAX_BYTES && jpg[0] == 0xFF.toByte() && jpg[1] == 0xD8.toByte()) {
+                            val chunks = (jpg.size + COVER_HD_CHUNK_BYTES - 1) / COVER_HD_CHUNK_BYTES
+                            if (chunks in 1..COVER_HD_MAX_CHUNKS) {
+                                val crc = CRC32().apply { update(jpg) }.value and 0xFFFFFFFFL
+                                return CoverHD(jpg, dim, dim, fnv1a32Bytes(jpg), crc, chunks)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                outBmp.recycle()
+            }
+        }
+        return null
+    }
+
+    private fun fnv1a32Bytes(bytes: ByteArray): Long {
+        var h = 2166136261L
+        for (b in bytes) {
+            h = (h xor (b.toLong() and 0xFFL)) and 0xFFFFFFFFL
+            h = (h * 16777619L) and 0xFFFFFFFFL
+        }
+        return if (h == 0L) 1L else h
     }
 
     /** Downscales arbitrary Bitmap artwork to 51x51 RGB565 LE with 7px rounded corners over #0E151E. */

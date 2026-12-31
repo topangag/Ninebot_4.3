@@ -1,0 +1,58 @@
+[
+  {
+    "id": "eva_system01",
+    "title": "EVA 战术蜂窝",
+    "description": "蜂窝底纹、扫描线大车速、档位六边形、输出功率柱与动态 SYNC 示波器",
+    "size": 1894822,
+    "sha": "3b6efc2626e198f9c8b0e0581b8aa5e40e95a185"
+  },
+  {
+    "id": "ktm_track_big",
+    "title": "KTM 赛道 · 大数字",
+    "description": "斜杠零巨型车速、全宽反色功率尺带（0–4 kW）与档位阶梯",
+    "size": 1810284,
+    "sha": "01507aee15cd3bca3fcb42e73f383ad0593ccecb"
+  },
+  {
+    "id": "bmw_id8",
+    "title": "BMW iDrive 8",
+    "description": "左右箭形车速与 ePower 仪表随档位变色，三角网格与能量回收箭头",
+    "size": 2014421,
+    "sha": "9f48a06a3d38e41c6334b10848f896b096be7842"
+  },
+  {
+    "id": "miui_ui",
+    "title": "米系 UI",
+    "description": "两侧随车速滚动刻度带、瞬时功率滑条与按档位变色底部光晕",
+    "size": 1180311,
+    "sha": "1f2a229abab89d22e28b6dc163a881f7fa78238a"
+  },
+  {
+    "id": "cp2077_breach",
+    "title": "赛博朋克 2077 · 骇入",
+    "description": "BREACH 骇入协议矩阵、霓虹描边巨型车速与星形档位徽章",
+    "size": 1855391,
+    "sha": "0769584f56f6e0575d1efb4dfb349818b0c0d2e8"
+  },
+  {
+    "id": "audi_mib",
+    "title": "MIB 数字座舱",
+    "description": "运动风折线功率轨道、斜体车速居中、电量环与 POWER/REGEN 双圆环",
+    "size": 1240197,
+    "sha": "7a85f1788d5a0d7097829b66cb1a0c95456fa4df"
+  },
+  {
+    "id": "polestar_design",
+    "title": "极星仪表",
+    "description": "三列极简布局、悬浮深色分割线、激活橙色状态与星形开机动画",
+    "size": 612710,
+    "sha": "ba8297e6caa50dad1e30350f28ad3fdd8b5585b0"
+  },
+  {
+    "id": "star_voyage_8bit",
+    "title": "星际航行 · 8BIT",
+    "description": "原创 8-bit 像素星空、档位阶梯与曲率飞行开机动画",
+    "size": 2932459,
+    "sha": "7df080133022a7f16613aa1121e6b88234ef7e96"
+  }
+]

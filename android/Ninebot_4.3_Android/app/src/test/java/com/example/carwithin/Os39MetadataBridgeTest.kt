@@ -34,12 +34,12 @@ class Os39MetadataBridgeTest {
         val batch1 = Os39MetadataBridge.drainPackets(1000L)
         assertEquals(5, batch1.size)
 
-        // Packet 0: CAPS (flags=0x0007)
+        // Packet 0: CAPS (flags=0x000F)
         val caps = ByteBuffer.wrap(batch1[0]).order(ByteOrder.LITTLE_ENDIAN)
         assertArrayEquals("N3MD".toByteArray(), batch1[0].copyOfRange(0, 4))
         assertEquals(1, batch1[0][4].toInt())
         assertEquals(Os39MetadataBridge.PacketKind.CAPS.raw, batch1[0][5])
-        assertEquals(0x0007, caps.getShort(8).toInt() and 0xFFFF)
+        assertEquals(0x000F, caps.getShort(8).toInt() and 0xFFFF)
         assertEquals(0, caps.getShort(10).toInt() and 0xFFFF)
 
         // Packet 1: MUSIC
@@ -87,8 +87,10 @@ class Os39MetadataBridgeTest {
         assertEquals(1, seekBatch.size)
         assertEquals(Os39MetadataBridge.PacketKind.MUSIC.raw, seekBatch[0][5])
 
-        // 10s quiet keepalive triggers MUSIC only
-        assertTrue(Os39MetadataBridge.drainPackets(11_000L).isEmpty())
+        // Without an HD reply only CAPS retries. MUSIC remains on its own 10s timer.
+        val retry = Os39MetadataBridge.drainPackets(11_000L).single()
+        assertEquals(Os39MetadataBridge.PacketKind.CAPS.raw, retry[5])
+        assertEquals(0x000F, ByteBuffer.wrap(retry).order(ByteOrder.LITTLE_ENDIAN).getShort(8).toInt() and 0xFFFF)
         val keepaliveBatch = Os39MetadataBridge.drainPackets(12_200L)
         assertEquals(1, keepaliveBatch.size)
         assertEquals(Os39MetadataBridge.PacketKind.MUSIC.raw, keepaliveBatch[0][5])

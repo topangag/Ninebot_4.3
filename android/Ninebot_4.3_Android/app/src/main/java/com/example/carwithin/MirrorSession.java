@@ -403,24 +403,41 @@ public final class MirrorSession {
                                     volts = new DatagramSocket(null);
                                     if (route.network()!=null) route.network().bindSocket(volts);
                                     volts.bind(new InetSocketAddress(route.local(),0));
+                                    volts.setSoTimeout(1);
                                 }
                                 volts.send(new DatagramPacket(sample,sample.length,route.remote(),16871));
                             } catch (IOException | RuntimeException ignored) {
                                 if (volts != null) volts.close();
                                 volts = null;
+                                Os39MetadataBridge.resetPeerCaps();
                                 nextVoltage = now + 2000;
                             }
                         }
                     }
+                    if (!stopped && volts != null && state == NinebotJpegHeartbeat.State.READY) {
+                        byte[] ackBuf = new byte[64];
+                        for (int k = 0; k < 4; k++) {
+                            try {
+                                DatagramPacket ackPkt = new DatagramPacket(ackBuf, ackBuf.length);
+                                volts.receive(ackPkt);
+                                Os39MetadataBridge.receiveInstrumentPacket(Arrays.copyOf(ackPkt.getData(), ackPkt.getLength()));
+                            } catch (SocketTimeoutException ignored) {
+                                break;
+                            } catch (IOException | RuntimeException ignored) {
+                                break;
+                            }
+                        }
+                    }
                     if (!stopped && state == NinebotJpegHeartbeat.State.READY && now >= nextMetadata) {
-                        nextMetadata = now + 200;
                         List<byte[]> metaPackets = listener.metadataPackets(now);
+                        nextMetadata = now + (Os39MetadataBridge.hasPendingHDChunks() ? 50 : 200);
                         if (metaPackets != null && !metaPackets.isEmpty()) {
                             try {
                                 if (volts == null) {
                                     volts = new DatagramSocket(null);
                                     if (route.network() != null) route.network().bindSocket(volts);
                                     volts.bind(new InetSocketAddress(route.local(), 0));
+                                    volts.setSoTimeout(1);
                                 }
                                 for (byte[] pkt : metaPackets) {
                                     if (pkt != null && pkt.length > 0) {
@@ -430,6 +447,7 @@ public final class MirrorSession {
                             } catch (IOException | RuntimeException ignored) {
                                 if (volts != null) volts.close();
                                 volts = null;
+                                Os39MetadataBridge.resetPeerCaps();
                             }
                         }
                     }
