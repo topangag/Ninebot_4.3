@@ -1,8 +1,8 @@
 # Ninebot_4.3
 
-> **[iOS 1.2.7（Build 74）与 Asuka OS4.1 V146 预发布版](https://github.com/topangag/Ninebot_4.3/releases/tag/1.2.7)** · 九号 4.3 英寸仪表，原厂 1945 基线。仅供停车复测，尚未完成实车及官方 App 兼容性验证。
+> **[iOS 1.2.7（Build 74）与 Asuka OS4.1 V146 预发布版](https://github.com/topangag/Ninebot_4.3/releases/tag/1.2.7)** · 九号 4.3 英寸仪表，原厂 1945 基线。
 >
-> [Android 0.1.9](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.9) 精简首页，新增壁纸市场、自定义导入和开机视频编辑。仅供停车测试。
+> [Android 0.1.9](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.9) 精简首页，新增壁纸市场、自定义导入和开机视频编辑。
 >
 > [OS 3.9.18 固件源码和验证说明](firmware/OS3.9.18/) · [V38 历史源码](firmware/V38/) · [自定义主题设计 Skill](skills/nbtheme-creator-pack/SKILL.md) · [下载 Skill ZIP](https://github.com/topangag/Ninebot_4.3/releases/download/1.0.14/nbtheme-creator-pack.zip)
 
