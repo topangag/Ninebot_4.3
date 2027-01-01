@@ -44,7 +44,7 @@
 
 **[Android 0.1.9](https://github.com/topangag/Ninebot_4.3/releases/tag/android-v0.1.9)**
 
-Android 端使用 CarLife 投屏，支持在线壁纸市场、下载缓存、A/B/C 槽、自定义开机动画及主题导出。车联组件和通知授权移至 CarLife Wi-Fi 页，移除帧率、诊断和日志导出入口。尚未完成实车验证。
+Android 端使用 CarLife 投屏，支持在线壁纸市场、下载缓存、A/B/C 槽、自定义开机动画及主题导出。车联组件和通知授权移至 CarLife Wi-Fi 页，移除帧率、诊断和日志导出入口。
 
 <details>
 <summary>展开查看各阶段的固件改动与技术细节（V51–V146）</summary>
